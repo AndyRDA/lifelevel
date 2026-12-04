@@ -1,97 +1,50 @@
-import { compareDayKeys, getDayKey, getPreviousDayKey, getWeekKey } from "./day";
-import { getFullClearExp, getRankForExp } from "./rank";
-import type {
-  Habit,
-  LockedQuest,
-  Profile,
-  RecallEligibility,
-  RecallResult,
-} from "./types";
+import { addDays, getDayKey, getWeekKey } from "./day";
+import { getFullClearExp } from "./rank";
+import { resolveQuest } from "./report";
+import { advanceStreak, getStreakHealth } from "./streak";
+import type { DayKey, Habit, LockedQuest, Profile, QuestResolution } from "./types";
 
-/**
- * Determines whether Weekly Recall is available for the current ISO week and which
- * of yesterday's unfinished quests are eligible.
- * Unused recalls never bank up across weeks.
- */
-export function getRecallEligibility(
-  profile: Profile,
-  quests: readonly LockedQuest[],
-  now: Date,
-): RecallEligibility {
-  if (Number.isNaN(now.getTime())) {
-    throw new Error("Invalid Date passed to getRecallEligibility.");
-  }
-
-  const todayDayKey = getDayKey(now);
+/** Why `quest` cannot be recalled today, or null if it can. Unused recalls never bank up. */
+function recallBlocker(quest: LockedQuest, profile: Profile, todayDayKey: DayKey): string | null {
   const weekKey = getWeekKey(todayDayKey);
-  const yesterdayDayKey = getPreviousDayKey(todayDayKey);
-  const availableThisWeek = profile.lastRecallWeekKey !== weekKey;
-
-  const eligibleQuestIds = availableThisWeek
-    ? quests
-        .filter((quest) => quest.dayKey === yesterdayDayKey && quest.status !== "cleared")
-        .map((quest) => quest.id)
-    : [];
-
-  return {
-    weekKey,
-    availableThisWeek,
-    yesterdayDayKey,
-    eligibleQuestIds,
-  };
+  if (profile.lastRecallWeekKey === weekKey) {
+    return `Weekly Recall has already been used for week ${weekKey}.`;
+  }
+  if (quest.dayKey !== addDays(todayDayKey, -1)) {
+    return `Recall only applies to yesterday's quests, not ${quest.dayKey}.`;
+  }
+  if (quest.status === "cleared") {
+    return `Quest "${quest.id}" is already cleared.`;
+  }
+  return null;
 }
 
-/**
- * Spends this ISO week's single Recall allowance to mark one of yesterday's unfinished
- * quests (`open`, `missed`, or `partial`) as cleared.
- *
- * - Awards only the remaining delta EXP up to the quest's full-clear EXP.
- * - Mends any streak fracture caused by missing yesterday and advances the habit's streak.
- * - Records `profile.lastRecallWeekKey = weekKey` so Recall cannot be used again this week.
- */
+export function getRecallableQuests(
+  profile: Profile,
+  quests: readonly LockedQuest[],
+  todayDayKey: DayKey,
+): LockedQuest[] {
+  return quests.filter((quest) => recallBlocker(quest, profile, todayDayKey) === null);
+}
+
+/** Spends this week's Recall to clear one of yesterday's unfinished quests for its remaining EXP. */
 export function applyRecall(
   quest: LockedQuest,
   profile: Profile,
   habit: Habit,
   now: Date,
-): RecallResult {
-  if (Number.isNaN(now.getTime())) {
-    throw new Error("Invalid Date passed to applyRecall.");
-  }
-
+): QuestResolution {
   if (quest.habitId !== habit.id) {
-    throw new Error(
-      `Quest "${quest.id}" belongs to habit "${quest.habitId}", not "${habit.id}".`,
-    );
+    throw new Error(`Quest "${quest.id}" does not belong to habit "${habit.id}".`);
   }
-
   const todayDayKey = getDayKey(now);
-  const weekKey = getWeekKey(todayDayKey);
-  const yesterdayDayKey = getPreviousDayKey(todayDayKey);
-
-  if (profile.lastRecallWeekKey === weekKey) {
-    throw new Error(`Weekly Recall has already been used for week ${weekKey}.`);
-  }
-
-  if (quest.dayKey !== yesterdayDayKey) {
-    throw new Error(
-      `Recall can only be applied to yesterday's quest (${yesterdayDayKey}), not ${quest.dayKey}.`,
-    );
-  }
-
-  if (quest.status === "cleared") {
-    throw new Error(`Quest "${quest.id}" is already cleared.`);
+  const blocker = recallBlocker(quest, profile, todayDayKey);
+  if (blocker) {
+    throw new Error(blocker);
   }
 
   const fullExp = getFullClearExp(quest.weight);
-  const expDelta = Math.max(0, fullExp - quest.expAwarded);
-
-  const previousRank = getRankForExp(profile.lifetimeExp).code;
-  const nextLifetimeExp = profile.lifetimeExp + expDelta;
-  const newRank = getRankForExp(nextLifetimeExp).code;
-  const rankChanged = newRank !== previousRank;
-
-  const updatedQuest: LockedQuest = {
+  const recalled: LockedQuest = {
     ...quest,
     status: "cleared",
     reportedAmount: Math.max(quest.reportedAmount, quest.target),
@@ -100,54 +53,11 @@ export function applyRecall(
     recalled: true,
     completedAt: now.toISOString(),
   };
-
-  const updatedProfile: Profile = {
-    ...profile,
-    lifetimeExp: nextLifetimeExp,
-    lastRecallWeekKey: weekKey,
-  };
-
-  const nextCurrent = habit.streak.current + 1;
-  const nextBest = Math.max(habit.streak.best, nextCurrent);
-  const nextStepDownLevel =
-    habit.streak.health === "broken"
-      ? Math.max(0, habit.streak.stepDownLevel - 1)
-      : habit.streak.stepDownLevel;
-
-  const nextLastClearedDayKey =
-    habit.streak.lastClearedDayKey &&
-    compareDayKeys(habit.streak.lastClearedDayKey, yesterdayDayKey) > 0
-      ? habit.streak.lastClearedDayKey
-      : yesterdayDayKey;
-
-  const nextLastEvaluatedDayKey =
-    habit.streak.lastEvaluatedDayKey &&
-    compareDayKeys(habit.streak.lastEvaluatedDayKey, yesterdayDayKey) > 0
-      ? habit.streak.lastEvaluatedDayKey
-      : yesterdayDayKey;
-
-  const updatedHabit: Habit = {
-    ...habit,
-    streak: {
-      ...habit.streak,
-      current: nextCurrent,
-      best: nextBest,
-      health: "intact",
-      consecutiveMisses: 0,
-      stepDownLevel: nextStepDownLevel,
-      lastClearedDayKey: nextLastClearedDayKey,
-      lastEvaluatedDayKey: nextLastEvaluatedDayKey,
-      lastPenaltyNotice: null,
-    },
-  };
-
-  return {
-    quest: updatedQuest,
-    profile: updatedProfile,
-    habit: updatedHabit,
-    expDelta,
-    rankChanged,
-    previousRank,
-    newRank,
-  };
+  return resolveQuest(
+    recalled,
+    { ...profile, lastRecallWeekKey: getWeekKey(todayDayKey) },
+    advanceStreak(habit, quest.dayKey),
+    fullExp - quest.expAwarded,
+    getStreakHealth(habit.streak) === "fractured",
+  );
 }

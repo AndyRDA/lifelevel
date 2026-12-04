@@ -1,182 +1,148 @@
 import { describe, expect, it } from "vitest";
 import { lockDay } from "./lock";
 import { createHabit, createProfile } from "./profile";
-import { reportQuest } from "./report";
+import { previewReport, reportQuest } from "./report";
+import type { NewHabitInput } from "./types";
+
+const day1 = new Date(2026, 11, 3, 9, 0, 0);
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute, 0);
+
+function lockOne(input: NewHabitInput) {
+  const habit = createHabit(input, [], day1, "h1");
+  const { lockedQuests, habits } = lockDay([habit], [], day1);
+  return { quest: lockedQuests[0]!, habit: habits[0]! };
+}
 
 describe("reportQuest", () => {
-  const day1 = new Date(2026, 11, 3, 9, 0, 0);
+  it("awards full-clear EXP by weight and never more", () => {
+    const { quest, habit } = lockOne({
+      name: "Squats",
+      measure: "count",
+      target: 20,
+      weight: "brutal",
+      physical: true,
+    });
 
-  it("awards full clear EXP by weight and never inflates beyond full EXP", () => {
-    const profile = createProfile("Hunter", day1);
-    const brutalHabit = createHabit(
-      { name: "Squats", measure: "count", target: 20, weight: "brutal", physical: true },
-      [],
-      day1,
-      "h1",
-    );
-    const { quests, updatedHabits } = lockDay([brutalHabit], [], day1);
-
-    const result = reportQuest(
-      quests[0]!,
-      { amount: 1000, source: "honor" }, // massively inflated count
-      profile,
-      updatedHabits[0]!,
-      new Date(2026, 11, 3, 10, 0, 0),
-    );
+    const result = reportQuest(quest, { amount: 1000, source: "honor" }, createProfile("Hunter", day1), habit, at(3, 10));
 
     expect(result.quest.status).toBe("cleared");
     expect(result.quest.reportedAmount).toBe(1000);
-    expect(result.quest.expAwarded).toBe(30); // strictly 10 * 3
+    expect(result.quest.expAwarded).toBe(30);
     expect(result.expDelta).toBe(30);
     expect(result.profile.lifetimeExp).toBe(30);
     expect(result.habit.streak.current).toBe(1);
     expect(result.habit.streak.best).toBe(1);
   });
 
-  it("handles partial clears followed by same-day completion awarding strictly delta EXP", () => {
-    const profile = createProfile("Hunter", day1);
-    const habit = createHabit(
-      { name: "Deep work", measure: "duration", target: 25, weight: "hard", physical: false },
-      [],
-      day1,
-      "h-focus",
-    );
-    const { quests, updatedHabits } = lockDay([habit], [], day1);
+  it("awards only the EXP delta across partial reports and a same-day completion", () => {
+    const { quest, habit } = lockOne({
+      name: "Deep work",
+      measure: "duration",
+      target: 25,
+      weight: "hard",
+      physical: false,
+    });
 
-    // First session: 10 of 25 min -> floor(20 * 10 / 25) = 8 EXP, partial, streak does NOT advance
-    const r1 = reportQuest(
-      quests[0]!,
-      { amount: 10, source: "timer" },
-      profile,
-      updatedHabits[0]!,
-      new Date(2026, 11, 3, 10, 0, 0),
-    );
+    const r1 = reportQuest(quest, { amount: 10, source: "timer" }, createProfile("Hunter", day1), habit, at(3, 10));
     expect(r1.quest.status).toBe("partial");
     expect(r1.quest.expAwarded).toBe(8);
     expect(r1.expDelta).toBe(8);
-    expect(r1.habit.streak.current).toBe(0);
+    expect(r1.habit).toBe(habit);
 
-    // Second session (increment mode): +10 min -> total 20 of 25 -> floor(20 * 20 / 25) = 16 -> delta 8
-    const r2 = reportQuest(
-      r1.quest,
-      { amount: 10, source: "timer" },
-      r1.profile,
-      r1.habit,
-      new Date(2026, 11, 3, 11, 0, 0),
-      { mode: "increment" },
-    );
+    const r2 = reportQuest(r1.quest, { amount: 10, source: "timer" }, r1.profile, r1.habit, at(3, 11), "increment");
     expect(r2.quest.status).toBe("partial");
     expect(r2.quest.reportedAmount).toBe(20);
     expect(r2.quest.expAwarded).toBe(16);
     expect(r2.expDelta).toBe(8);
-    expect(r2.habit.streak.current).toBe(0);
 
-    // Reporting a lower total never reduces EXP
-    const rLower = reportQuest(
-      r2.quest,
-      { amount: 15, source: "honor" },
-      r2.profile,
-      r2.habit,
-      new Date(2026, 11, 3, 11, 30, 0),
-      { mode: "total" },
-    );
-    expect(rLower.expDelta).toBe(0);
-    expect(rLower.quest.reportedAmount).toBe(20);
-    expect(rLower.profile.lifetimeExp).toBe(16);
+    expect(() =>
+      reportQuest(r2.quest, { amount: 15, source: "honor" }, r2.profile, r2.habit, at(3, 11, 30)),
+    ).toThrow(/above the 20 already logged/i);
 
-    // Final session: +5 min -> total 25 -> full clear (20 EXP), delta 4, streak advances to 1
-    const r3 = reportQuest(
-      rLower.quest,
-      { amount: 5, source: "timer" },
-      rLower.profile,
-      rLower.habit,
-      new Date(2026, 11, 3, 12, 0, 0),
-      { mode: "increment" },
-    );
+    const r3 = reportQuest(r2.quest, { amount: 5, source: "timer" }, r2.profile, r2.habit, at(3, 12), "increment");
     expect(r3.quest.status).toBe("cleared");
     expect(r3.quest.expAwarded).toBe(20);
     expect(r3.expDelta).toBe(4);
     expect(r3.profile.lifetimeExp).toBe(20);
     expect(r3.habit.streak.current).toBe(1);
-    expect(r3.habit.streak.best).toBe(1);
 
-    // Re-clearing a cleared quest is rejected
     expect(() =>
-      reportQuest(
-        r3.quest,
-        { amount: 25, source: "honor" },
-        r3.profile,
-        r3.habit,
-        new Date(2026, 11, 3, 13, 0, 0),
-      ),
+      reportQuest(r3.quest, { amount: 25, source: "honor" }, r3.profile, r3.habit, at(3, 13)),
     ).toThrow(/already cleared/i);
   });
 
-  it("detects rank promotions accurately", () => {
+  it("reports rank promotions", () => {
+    const { quest, habit } = lockOne({
+      name: "Check-in",
+      measure: "checkin",
+      target: 1,
+      weight: "standard",
+      physical: false,
+    });
     const profile = { ...createProfile("Hunter", day1), lifetimeExp: 95 };
-    const habit = createHabit(
-      { name: "Check-in", measure: "checkin", target: 1, weight: "standard", physical: false },
-      [],
-      day1,
-      "h1",
-    );
-    const { quests, updatedHabits } = lockDay([habit], [], day1);
 
-    const result = reportQuest(
-      quests[0]!,
-      { amount: 1, source: "honor" },
-      profile,
-      updatedHabits[0]!,
-      new Date(2026, 11, 3, 10, 0, 0),
-    );
+    const result = reportQuest(quest, { amount: 1, source: "honor" }, profile, habit, at(3, 10));
 
-    expect(result.rankChanged).toBe(true);
-    expect(result.previousRank).toBe("E");
-    expect(result.newRank).toBe("D");
+    expect(result.previousRank.code).toBe("E");
+    expect(result.rank.code).toBe("D");
     expect(result.profile.lifetimeExp).toBe(105);
   });
 
-  it("forbids reporting future quests and past quests (including across 04:00 rollover)", () => {
+  it("forbids reporting future and past quests, honouring the 04:00 rollover", () => {
+    const { quest, habit } = lockOne({
+      name: "Squats",
+      measure: "count",
+      target: 20,
+      weight: "standard",
+      physical: true,
+    });
     const profile = createProfile("Hunter", day1);
-    const habit = createHabit(
-      { name: "Squats", measure: "count", target: 20, weight: "standard", physical: true },
-      [],
-      day1,
-      "h1",
-    );
-    const { quests, updatedHabits } = lockDay([habit], [], day1);
-    const quest = quests[0]!;
+    const twenty = { amount: 20, source: "honor" as const };
 
-    // Yesterday relative to quest (quest is in the future!)
+    expect(() => reportQuest(quest, twenty, profile, habit, at(2, 12))).toThrow(/future quest/i);
+
+    const lateNight = reportQuest(quest, { amount: 10, source: "honor" }, profile, habit, at(4, 3, 30));
+    expect(lateNight.quest.status).toBe("partial");
+
     expect(() =>
-      reportQuest(
-        quest,
-        { amount: 20, source: "honor" },
-        profile,
-        updatedHabits[0]!,
-        new Date(2026, 11, 2, 12, 0, 0),
-      ),
-    ).toThrow(/future quest/i);
-
-    // Late night at 03:30 AM next calendar day is STILL today (2026-12-03) -> ALLOWED!
-    const lateNightResult = reportQuest(
-      quest,
-      { amount: 10, source: "honor" },
-      profile,
-      updatedHabits[0]!,
-      new Date(2026, 11, 4, 3, 30, 0),
-    );
-    expect(lateNightResult.quest.status).toBe("partial");
-
-    // 04:00 AM next calendar day rolls over to 2026-12-04 -> quest is now past -> FORBIDDEN!
-    expect(() =>
-      reportQuest(
-        lateNightResult.quest,
-        { amount: 20, source: "honor" },
-        lateNightResult.profile,
-        lateNightResult.habit,
-        new Date(2026, 11, 4, 4, 0, 0),
-      ),
+      reportQuest(lateNight.quest, twenty, lateNight.profile, lateNight.habit, at(4, 4)),
     ).toThrow(/past quest/i);
+  });
+});
+
+describe("previewReport", () => {
+  const { quest, habit } = lockOne({
+    name: "Deep work",
+    measure: "duration",
+    target: 25,
+    weight: "hard",
+    physical: false,
+  });
+  const partial = { ...quest, status: "partial" as const, reportedAmount: 10, expAwarded: 8 };
+
+  it("previews totals and increments against what is already logged", () => {
+    expect(previewReport(partial, habit, 20, "total")).toEqual({
+      total: 20,
+      isFullClear: false,
+      expDelta: 8,
+      mendsFracture: false,
+    });
+    expect(previewReport(partial, habit, 15, "increment")).toMatchObject({
+      total: 25,
+      isFullClear: true,
+      expDelta: 12,
+    });
+  });
+
+  it("returns null when the amount records no new progress", () => {
+    expect(previewReport(partial, habit, 10, "total")).toBeNull();
+    expect(previewReport(partial, habit, 0, "increment")).toBeNull();
+    expect(previewReport(partial, habit, Number.NaN, "total")).toBeNull();
+  });
+
+  it("flags a full clear that would mend a fractured streak", () => {
+    const fractured = { ...habit, streak: { ...habit.streak, consecutiveMisses: 1 } };
+    expect(previewReport(quest, fractured, 25, "total")?.mendsFracture).toBe(true);
+    expect(previewReport(quest, fractured, 24, "total")?.mendsFracture).toBe(false);
   });
 });

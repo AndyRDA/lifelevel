@@ -115,6 +115,26 @@ input:focus-visible {
   font-weight: 400;
 }
 
+.ll-plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ll-row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
 /* ============================================================
    Shells & Layout
    ============================================================ */
@@ -586,26 +606,6 @@ input:focus-visible {
   gap: 8px;
 }
 
-.ll-recall-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ll-recall-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--surface-inset);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
 .ll-recall-item-info {
   min-width: 0;
   display: flex;
@@ -685,11 +685,6 @@ input:focus-visible {
 }
 
 .ll-quest-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
 }
 
@@ -1136,23 +1131,7 @@ input:focus-visible {
    ============================================================ */
 
 .ll-draft-list {
-  list-style: none;
   margin: 12px 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ll-draft-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-inset);
-  border: 1px solid var(--border);
 }
 
 .ll-draft-meta {
@@ -1493,11 +1472,6 @@ input:focus-visible {
    ============================================================ */
 
 .ll-loadout-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 12px;
 }
 
@@ -1548,24 +1522,10 @@ input:focus-visible {
   gap: 10px;
 }
 
-.ll-retired-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .ll-retired-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
   background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 
 .ll-retired-name {
@@ -1642,11 +1602,6 @@ input:focus-visible {
 }
 
 .ll-history-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: 10px;
 }
 
@@ -1752,4 +1707,14 @@ input:focus-visible {
 .ll-nav-icon {
   width: 20px;
   height: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

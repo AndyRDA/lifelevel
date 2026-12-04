@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { BACKUP_SCHEMA_VERSION, type BackupPayload } from "../game/types";
 import {
+  BACKUP_SCHEMA_VERSION,
   BackupValidationError,
   createBackupFilename,
   parseBackupJson,
   serializeBackup,
   validateBackupPayload,
-} from "./index";
+  type BackupPayload,
+} from "./backup";
 
 function createValidPayload(): BackupPayload {
   return {
@@ -19,7 +20,6 @@ function createValidPayload(): BackupPayload {
       awakenedAt: "2026-01-10T07:00:00.000Z",
       lifetimeExp: 9000,
       lastRecallWeekKey: "2026-W49",
-      lastActiveDayKey: "2026-12-03",
     },
     habits: [
       {
@@ -37,12 +37,9 @@ function createValidPayload(): BackupPayload {
         streak: {
           current: 40,
           best: 40,
-          health: "intact",
           consecutiveMisses: 0,
           stepDownLevel: 0,
           lastEvaluatedDayKey: "2026-12-03",
-          lastClearedDayKey: "2026-12-03",
-          lastPenaltyNotice: null,
         },
       },
     ],
@@ -64,7 +61,6 @@ function createValidPayload(): BackupPayload {
         expAwarded: 30,
         proofSource: "health",
         recalled: false,
-        systemNotice: "Step-down active.",
         lockedAt: "2026-12-03T04:05:00.000Z",
         completedAt: "2026-12-03T07:30:00.000Z",
       },
@@ -80,26 +76,54 @@ function createValidPayload(): BackupPayload {
   };
 }
 
-describe("Backup validation and JSON serialization", () => {
-  it("validates, serializes (pretty and compact), and parses canonical BackupPayloads", () => {
+describe("backup validation and serialization", () => {
+  it("round-trips a canonical payload through JSON", () => {
     const payload = createValidPayload();
-    const prettyJson = serializeBackup(payload, true);
-    const compactJson = serializeBackup(payload, false);
-
-    expect(prettyJson).toContain("\n");
-    expect(compactJson).not.toContain("\n");
-    expect(parseBackupJson(prettyJson)).toEqual(payload);
-    expect(parseBackupJson(compactJson)).toEqual(payload);
+    expect(parseBackupJson(serializeBackup(payload))).toEqual(payload);
   });
 
-  it("strips unknown extra fields and returns a fresh cloned payload", () => {
+  it("imports a backup written by the earlier app version, dropping its derived fields", () => {
+    const oldShape = {
+      schemaVersion: 1,
+      app: "LifeLevel",
+      exportedAt: "2026-12-03T18:00:00.000Z",
+      profile: {
+        id: "hunter",
+        name: "Vex",
+        awakenedAt: "2026-01-10T07:00:00.000Z",
+        lifetimeExp: 9000,
+        lastRecallWeekKey: "2026-W49",
+        lastActiveDayKey: "2026-12-03",
+      },
+      habits: [
+        {
+          ...createValidPayload().habits[0],
+          streak: {
+            current: 40,
+            best: 40,
+            health: "intact",
+            consecutiveMisses: 0,
+            stepDownLevel: 0,
+            lastEvaluatedDayKey: "2026-12-03",
+            lastClearedDayKey: "2026-12-03",
+            lastPenaltyNotice: null,
+          },
+        },
+      ],
+      quests: [{ ...createValidPayload().quests[0], systemNotice: "Step-down active." }],
+    };
+
+    expect(parseBackupJson(JSON.stringify(oldShape))).toEqual({
+      ...createValidPayload(),
+      activeTimers: [],
+    });
+  });
+
+  it("strips unknown fields and returns fresh objects", () => {
     const raw = {
       ...createValidPayload(),
-      extraRootProp: "should-be-stripped",
-      profile: {
-        ...createValidPayload().profile!,
-        secretField: 123,
-      },
+      extraRootProp: "stripped",
+      profile: { ...createValidPayload().profile!, secretField: 123 },
     };
 
     const validated = validateBackupPayload(raw);
@@ -108,66 +132,60 @@ describe("Backup validation and JSON serialization", () => {
     expect(validated.profile).not.toBe(raw.profile);
   });
 
-  it("validates leap-year DayKeys and ISO WeekKeys accurately", () => {
+  it("validates leap-year DayKeys and ISO WeekKeys", () => {
     const validLeap = createValidPayload();
-    validLeap.profile!.lastActiveDayKey = "2024-02-29";
+    validLeap.quests[0]!.dayKey = "2024-02-29";
     validLeap.profile!.lastRecallWeekKey = "2026-W53";
-    expect(validateBackupPayload(validLeap).profile?.lastActiveDayKey).toBe(
-      "2024-02-29",
-    );
+    expect(validateBackupPayload(validLeap).quests[0]?.dayKey).toBe("2024-02-29");
 
     const invalidLeap = createValidPayload();
-    invalidLeap.profile!.lastActiveDayKey = "2026-02-29";
-    expect(() => validateBackupPayload(invalidLeap)).toThrow(
-      BackupValidationError,
-    );
+    invalidLeap.quests[0]!.dayKey = "2026-02-29";
+    expect(() => validateBackupPayload(invalidLeap)).toThrow(/backup\.quests\[0\]\.dayKey/);
 
-    const invalidWeek = createValidPayload();
-    invalidWeek.profile!.lastRecallWeekKey = "2026-W00";
-    expect(() => validateBackupPayload(invalidWeek)).toThrow(
-      BackupValidationError,
-    );
-
-    const week54 = createValidPayload();
-    week54.profile!.lastRecallWeekKey = "2026-W54";
-    expect(() => validateBackupPayload(week54)).toThrow(BackupValidationError);
+    for (const week of ["2026-W00", "2026-W54"]) {
+      const invalidWeek = createValidPayload();
+      invalidWeek.profile!.lastRecallWeekKey = week;
+      expect(() => validateBackupPayload(invalidWeek)).toThrow(BackupValidationError);
+    }
   });
 
-  it("rejects duplicate quest ids and duplicate active timer questIds", () => {
+  it("rejects duplicate quest ids and duplicate timer questIds", () => {
     const dupQuests = createValidPayload();
     dupQuests.quests.push({ ...dupQuests.quests[0]! });
-    expect(() => validateBackupPayload(dupQuests)).toThrow(/duplicate quest id/i);
+    expect(() => validateBackupPayload(dupQuests)).toThrow(/backup\.quests\[1\]: duplicate id/);
 
     const dupTimers = createValidPayload();
-    dupTimers.activeTimers!.push({ ...dupTimers.activeTimers![0]! });
-    expect(() => validateBackupPayload(dupTimers)).toThrow(
-      /duplicate active timer/i,
-    );
+    dupTimers.activeTimers.push({ ...dupTimers.activeTimers[0]! });
+    expect(() => validateBackupPayload(dupTimers)).toThrow(/backup\.activeTimers\[1\]: duplicate id/);
   });
 
-  it("rejects invalid streak fields and NaN/Infinity numbers", () => {
+  it("rejects invalid enum values, fractional counts, and non-finite numbers", () => {
+    const badMeasure = createValidPayload() as unknown as { habits: { measure: string }[] };
+    badMeasure.habits[0]!.measure = "distance";
+    expect(() => validateBackupPayload(badMeasure)).toThrow(/backup\.habits\[0\]\.measure/);
+
     const badStreak = createValidPayload();
     badStreak.habits[0]!.streak.current = 1.5;
-    expect(() => validateBackupPayload(badStreak)).toThrow(
-      /backup\.habits\[0\]\.streak\.current/i,
-    );
+    expect(() => validateBackupPayload(badStreak)).toThrow(/backup\.habits\[0\]\.streak\.current/);
 
     const badExp = createValidPayload();
     badExp.profile!.lifetimeExp = Number.POSITIVE_INFINITY;
-    expect(() => validateBackupPayload(badExp)).toThrow(
-      /backup\.profile\.lifetimeExp/i,
+    expect(() => validateBackupPayload(badExp)).toThrow(/backup\.profile\.lifetimeExp/);
+  });
+
+  it("rejects malformed JSON, other apps, and other schema versions", () => {
+    expect(() => parseBackupJson("{not json")).toThrow(/Invalid backup JSON/);
+    expect(() => validateBackupPayload({ ...createValidPayload(), app: "Other" })).toThrow(/unsupported app/);
+    expect(() => validateBackupPayload({ ...createValidPayload(), schemaVersion: 99 })).toThrow(
+      /unsupported schemaVersion 99/,
+    );
+    expect(() => validateBackupPayload({ ...createValidPayload(), schemaVersion: "1" })).toThrow(
+      /unsupported schemaVersion "1"/,
     );
   });
 
-  it("creates deterministic backup filenames and rejects invalid dates", () => {
-    expect(createBackupFilename(new Date(2026, 11, 3))).toBe(
-      "lifelevel-backup-2026-12-03.json",
-    );
-    expect(createBackupFilename(new Date(2026, 0, 9))).toBe(
-      "lifelevel-backup-2026-01-09.json",
-    );
-    expect(() => createBackupFilename(new Date("not-a-date"))).toThrow(
-      /invalid Date/i,
-    );
+  it("names backup files by local date", () => {
+    expect(createBackupFilename(new Date(2026, 11, 3))).toBe("lifelevel-backup-2026-12-03.json");
+    expect(createBackupFilename(new Date(2026, 0, 9))).toBe("lifelevel-backup-2026-01-09.json");
   });
 });

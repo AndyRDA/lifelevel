@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 import {
+  HABIT_MEASURES,
+  HABIT_WEIGHTS,
   getFullClearExp,
   type Habit,
   type HabitMeasure,
@@ -7,28 +9,29 @@ import {
   type NewHabitInput,
   type UpdateHabitInput,
 } from "../game";
-import { formatMeasureLabel, formatWeightLabel } from "./format";
+import { ErrorAlert, SegmentedRadio } from "./controls";
+import { MEASURE_LABELS, WEIGHT_LABELS, formatTarget } from "./format";
+import { errorMessage } from "./hooks";
 
-const MEASURES: readonly {
-  value: HabitMeasure;
-  label: string;
-  hint: string;
-}[] = [
-  { value: "checkin", label: "Check-in", hint: "Hold to confirm" },
-  { value: "count", label: "Count", hint: "Reps, pages, sets" },
-  { value: "duration", label: "Duration", hint: "Timer or minutes" },
-];
+const MEASURE_HINTS: Record<HabitMeasure, string> = {
+  checkin: "Hold to confirm",
+  count: "Reps, pages, sets",
+  duration: "Timer or minutes",
+};
 
-const WEIGHTS: readonly HabitWeight[] = ["standard", "hard", "brutal"];
+const DEFAULT_TARGETS: Record<HabitMeasure, string> = { checkin: "1", count: "20", duration: "25" };
 
-export interface HabitFormValues {
-  name: string;
-  measure: HabitMeasure;
-  target: number;
-  unit?: string;
-  weight: HabitWeight;
-  physical: boolean;
-}
+const MEASURE_OPTIONS = HABIT_MEASURES.map((measure) => ({
+  value: measure,
+  title: MEASURE_LABELS[measure],
+  sub: MEASURE_HINTS[measure],
+}));
+
+const WEIGHT_OPTIONS = HABIT_WEIGHTS.map((weight) => ({
+  value: weight,
+  title: WEIGHT_LABELS[weight],
+  sub: <span className="ll-mono">+{getFullClearExp(weight)} EXP</span>,
+}));
 
 interface HabitFormBaseProps {
   submitLabel: string;
@@ -40,117 +43,66 @@ interface HabitFormBaseProps {
 
 interface CreateHabitFormProps extends HabitFormBaseProps {
   mode: "create";
-  initialValues?: Partial<HabitFormValues>;
-  onSubmit: (input: NewHabitInput) => Promise<void> | void;
+  onSubmit: (input: NewHabitInput) => Promise<unknown> | void;
 }
 
 interface EditHabitFormProps extends HabitFormBaseProps {
   mode: "edit";
   habit: Habit;
-  todayLockedTarget?: number | null;
-  onSubmit: (updates: UpdateHabitInput) => Promise<void> | void;
+  todayLockedTarget: number | null;
+  onSubmit: (updates: UpdateHabitInput) => Promise<unknown> | void;
 }
 
 export type HabitFormProps = CreateHabitFormProps | EditHabitFormProps;
 
 export function HabitForm(props: HabitFormProps) {
-  const isEdit = props.mode === "edit";
-  const initialMeasure: HabitMeasure = isEdit
-    ? props.habit.measure
-    : (props.initialValues?.measure ?? "count");
-
-  const [name, setName] = useState(
-    isEdit ? props.habit.name : (props.initialValues?.name ?? ""),
-  );
-  const [measure, setMeasure] = useState<HabitMeasure>(initialMeasure);
-  const [targetInput, setTargetInput] = useState(() => {
-    if (isEdit) return String(props.habit.target);
-    if (props.initialValues?.target !== undefined) {
-      return String(props.initialValues.target);
-    }
-    return initialMeasure === "duration" ? "25" : initialMeasure === "count" ? "20" : "1";
-  });
-  const [unit, setUnit] = useState(
-    isEdit
-      ? (props.habit.unit ?? "")
-      : (props.initialValues?.unit ?? (initialMeasure === "duration" ? "min" : "")),
-  );
-  const [weight, setWeight] = useState<HabitWeight>(
-    isEdit ? props.habit.weight : (props.initialValues?.weight ?? "standard"),
-  );
-  const [physical, setPhysical] = useState<boolean>(
-    isEdit ? props.habit.physical : (props.initialValues?.physical ?? false),
-  );
+  const habit = props.mode === "edit" ? props.habit : null;
+  const [name, setName] = useState(habit?.name ?? "");
+  const [measure, setMeasure] = useState<HabitMeasure>(habit?.measure ?? "count");
+  const [targetInput, setTargetInput] = useState(habit ? String(habit.target) : DEFAULT_TARGETS.count);
+  const [unit, setUnit] = useState(habit?.unit ?? "");
+  const [weight, setWeight] = useState<HabitWeight>(habit?.weight ?? "standard");
+  const [physical, setPhysical] = useState(habit?.physical ?? false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const handleMeasureChange = (next: HabitMeasure) => {
-    if (isEdit) return;
+  const changeMeasure = (next: HabitMeasure) => {
     setMeasure(next);
     setFormError(null);
+    if (next === "checkin" || !targetInput || Number(targetInput) <= 1) {
+      setTargetInput(DEFAULT_TARGETS[next]);
+    }
     if (next === "checkin") {
-      setTargetInput("1");
       setUnit("");
-    } else if (next === "duration") {
-      if (!targetInput || Number(targetInput) <= 1) {
-        setTargetInput("25");
-      }
-      if (!unit.trim()) {
-        setUnit("min");
-      }
-    } else {
-      if (!targetInput || Number(targetInput) <= 1) {
-        setTargetInput("20");
-      }
-      if (unit.trim().toLowerCase() === "min") {
-        setUnit("");
-      }
+    } else if (next === "duration" && !unit.trim()) {
+      setUnit("min");
+    } else if (next === "count" && unit.trim().toLowerCase() === "min") {
+      setUnit("");
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
-
-    const trimmedName = name.trim();
-    if (!trimmedName) {
+    if (!name.trim()) {
       setFormError("Give this habit a name in your own words.");
       return;
     }
-
-    let parsedTarget = 1;
-    if (measure !== "checkin") {
-      parsedTarget = Math.round(Number(targetInput));
-      if (!Number.isFinite(parsedTarget) || parsedTarget < 1) {
-        setFormError("Daily target must be at least 1.");
-        return;
-      }
+    const target = measure === "checkin" ? 1 : Math.round(Number(targetInput));
+    if (!Number.isFinite(target) || target < 1) {
+      setFormError("Daily target must be at least 1.");
+      return;
     }
-
-    const trimmedUnit = measure === "checkin" ? undefined : unit.trim() || undefined;
-
+    const fields = {
+      name: name.trim(),
+      target,
+      unit: measure === "checkin" ? undefined : unit.trim() || undefined,
+      weight,
+      physical,
+    };
     try {
-      if (props.mode === "edit") {
-        const updates: UpdateHabitInput = {
-          name: trimmedName,
-          target: parsedTarget,
-          unit: trimmedUnit,
-          weight,
-          physical,
-        };
-        await props.onSubmit(updates);
-      } else {
-        const input: NewHabitInput = {
-          name: trimmedName,
-          measure,
-          target: parsedTarget,
-          ...(trimmedUnit !== undefined ? { unit: trimmedUnit } : {}),
-          weight,
-          physical,
-        };
-        await props.onSubmit(input);
-      }
+      await (props.mode === "edit" ? props.onSubmit(fields) : props.onSubmit({ ...fields, measure }));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Could not save habit.");
+      setFormError(errorMessage(err));
     }
   };
 
@@ -162,15 +114,11 @@ export function HabitForm(props: HabitFormProps) {
         </div>
       )}
 
-      {isEdit && props.todayLockedTarget !== undefined && props.todayLockedTarget !== null && (
+      {habit && props.mode === "edit" && props.todayLockedTarget !== null && (
         <div className="ll-inline-note ll-inline-note--amber" role="note">
           Today&apos;s quest is already locked at{" "}
-          <span className="ll-mono">
-            {measure === "checkin"
-              ? "check-in"
-              : `${props.todayLockedTarget}${props.habit.unit ? ` ${props.habit.unit}` : measure === "duration" ? " min" : ""}`}
-          </span>
-          . Target edits take effect tomorrow at <span className="ll-mono">04:00</span>.
+          <span className="ll-mono">{formatTarget(props.todayLockedTarget, habit.measure, habit.unit)}</span>.
+          Target edits take effect tomorrow at <span className="ll-mono">04:00</span>.
         </div>
       )}
 
@@ -191,33 +139,20 @@ export function HabitForm(props: HabitFormProps) {
         />
       </div>
 
-      <div className="ll-field">
-        <span className="ll-label">
-          Measure{isEdit ? " (locked after registration)" : ""}
-        </span>
-        {isEdit ? (
-          <div className="ll-readonly-pill">{formatMeasureLabel(measure)}</div>
-        ) : (
-          <div className="ll-seg-grid ll-seg-grid--3" role="radiogroup" aria-label="Habit measure">
-            {MEASURES.map((opt) => {
-              const selected = measure === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className={`ll-seg-btn${selected ? " is-selected" : ""}`}
-                  onClick={() => handleMeasureChange(opt.value)}
-                >
-                  <span className="ll-seg-title">{opt.label}</span>
-                  <span className="ll-seg-sub">{opt.hint}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      {habit ? (
+        <div className="ll-field">
+          <span className="ll-label">Measure (locked after registration)</span>
+          <div className="ll-readonly-pill">{MEASURE_LABELS[measure]}</div>
+        </div>
+      ) : (
+        <SegmentedRadio
+          name="habit-measure"
+          legend="Measure"
+          options={MEASURE_OPTIONS}
+          value={measure}
+          onChange={changeMeasure}
+        />
+      )}
 
       {measure !== "checkin" && (
         <div className="ll-field-row">
@@ -237,7 +172,6 @@ export function HabitForm(props: HabitFormProps) {
               required
             />
           </div>
-
           <div className="ll-field">
             <label className="ll-label" htmlFor="habit-unit-input">
               Unit <span className="ll-muted-inline">(optional)</span>
@@ -256,34 +190,16 @@ export function HabitForm(props: HabitFormProps) {
         </div>
       )}
 
-      <div className="ll-field">
-        <span className="ll-label">Quest weight</span>
-        <div className="ll-seg-grid ll-seg-grid--3" role="radiogroup" aria-label="Quest weight">
-          {WEIGHTS.map((w) => {
-            const selected = weight === w;
-            return (
-              <button
-                key={w}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                className={`ll-seg-btn${selected ? " is-selected" : ""}`}
-                onClick={() => setWeight(w)}
-              >
-                <span className="ll-seg-title">{formatWeightLabel(w)}</span>
-                <span className="ll-seg-sub ll-mono">+{getFullClearExp(w)} EXP</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <SegmentedRadio
+        name="habit-weight"
+        legend="Quest weight"
+        options={WEIGHT_OPTIONS}
+        value={weight}
+        onChange={setWeight}
+      />
 
       <label className="ll-check-card">
-        <input
-          type="checkbox"
-          checked={physical}
-          onChange={(e) => setPhysical(e.target.checked)}
-        />
+        <input type="checkbox" checked={physical} onChange={(e) => setPhysical(e.target.checked)} />
         <span className="ll-check-copy">
           <span className="ll-check-title">Physical habit</span>
           <span className="ll-check-desc">
@@ -292,28 +208,15 @@ export function HabitForm(props: HabitFormProps) {
         </span>
       </label>
 
-      {formError && (
-        <div className="ll-alert ll-alert--ember" role="alert">
-          {formError}
-        </div>
-      )}
+      <ErrorAlert message={formError} />
 
       <div className="ll-form-actions">
         {props.onCancel && (
-          <button
-            type="button"
-            className="ll-btn ll-btn--ghost"
-            onClick={props.onCancel}
-            disabled={props.busy}
-          >
+          <button type="button" className="ll-btn ll-btn--ghost" onClick={props.onCancel} disabled={props.busy}>
             {props.cancelLabel ?? "Cancel"}
           </button>
         )}
-        <button
-          type="submit"
-          className="ll-btn ll-btn--primary"
-          disabled={props.busy}
-        >
+        <button type="submit" className="ll-btn ll-btn--primary" disabled={props.busy}>
           {props.busy ? "Saving..." : props.submitLabel}
         </button>
       </div>

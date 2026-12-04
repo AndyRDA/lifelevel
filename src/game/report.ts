@@ -1,151 +1,100 @@
-import type { Proof } from "../proof/types";
-import { compareDayKeys, getDayKey } from "./day";
-import { calculatePartialExp, getFullClearExp, getRankForExp } from "./rank";
-import type { Habit, LockedQuest, Profile, ReportQuestResult } from "./types";
+import { getDayKey } from "./day";
+import { calculateQuestExp, getRankForExp } from "./rank";
+import { advanceStreak, getStreakHealth } from "./streak";
+import type { Habit, LockedQuest, Profile, Proof, QuestResolution } from "./types";
 
-export type ReportAmountMode = "total" | "increment";
+/** `total`: the amount is today's running total. `increment`: it adds to what is already logged. */
+export type ReportMode = "total" | "increment";
 
-export interface ReportQuestOptions {
-  /**
-   * - `"total"` (default): `proof.amount` is the total progress done today.
-   * - `"increment"`: `proof.amount` is added on top of `quest.reportedAmount`.
-   */
-  mode?: ReportAmountMode;
+export interface ReportOutcome {
+  total: number;
+  isFullClear: boolean;
+  expDelta: number;
+  mendsFracture: boolean;
 }
 
-/**
- * Reports progress against one of today's locked quests.
- *
- * Rules enforced:
- * - Only quests for today (`getDayKey(now)`) may be reported; future and past days are rejected.
- * - Already-cleared or missed quests cannot be reported again.
- * - Full clear awards full EXP (`10 * weight`) even on recovery or step-down quests.
- * - Partial clear awards proportional EXP (min 1, strictly less than full EXP) and does NOT advance streak.
- * - Subsequent reports on the same day award only the delta EXP and never exceed full-clear EXP.
- * - Clearing a recovery quest mends the streak fracture and continues the streak.
- */
+/** What reporting `amount` would do, or null when it would record no new progress. */
+export function previewReport(
+  quest: LockedQuest,
+  habit: Habit,
+  amount: number,
+  mode: ReportMode,
+): ReportOutcome | null {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+  const total = mode === "increment" ? quest.reportedAmount + amount : amount;
+  if (total <= quest.reportedAmount) {
+    return null;
+  }
+  const isFullClear = total >= quest.target;
+  return {
+    total,
+    isFullClear,
+    expDelta: calculateQuestExp(total, quest.target, quest.weight) - quest.expAwarded,
+    mendsFracture: isFullClear && getStreakHealth(habit.streak) === "fractured",
+  };
+}
+
+export function resolveQuest(
+  quest: LockedQuest,
+  profile: Profile,
+  habit: Habit,
+  expDelta: number,
+  mendedFracture: boolean,
+): QuestResolution {
+  const nextProfile = { ...profile, lifetimeExp: profile.lifetimeExp + expDelta };
+  return {
+    quest,
+    profile: nextProfile,
+    habit,
+    expDelta,
+    previousRank: getRankForExp(profile.lifetimeExp),
+    rank: getRankForExp(nextProfile.lifetimeExp),
+    mendedFracture,
+  };
+}
+
+/** Only today's open or partial quests can be reported; yesterday's go through Recall. */
 export function reportQuest(
   quest: LockedQuest,
   proof: Proof,
   profile: Profile,
   habit: Habit,
   now: Date,
-  options: ReportQuestOptions = {},
-): ReportQuestResult {
-  if (Number.isNaN(now.getTime())) {
-    throw new Error("Invalid Date passed to reportQuest.");
-  }
-
+  mode: ReportMode = "total",
+): QuestResolution {
   if (quest.habitId !== habit.id) {
-    throw new Error(
-      `Quest "${quest.id}" belongs to habit "${quest.habitId}", not "${habit.id}".`,
-    );
+    throw new Error(`Quest "${quest.id}" does not belong to habit "${habit.id}".`);
   }
-
   const todayDayKey = getDayKey(now);
-  const dayComparison = compareDayKeys(quest.dayKey, todayDayKey);
-  if (dayComparison > 0) {
-    throw new Error(`Cannot report a future quest (${quest.dayKey} > ${todayDayKey}).`);
+  if (quest.dayKey > todayDayKey) {
+    throw new Error(`Cannot report a future quest (${quest.dayKey}).`);
   }
-  if (dayComparison < 0) {
+  if (quest.dayKey < todayDayKey) {
+    throw new Error(`Cannot report a past quest (${quest.dayKey}). Use Recall for yesterday's.`);
+  }
+  if (quest.status === "cleared" || quest.status === "missed") {
+    throw new Error(`Quest "${quest.id}" is already ${quest.status}.`);
+  }
+
+  const outcome = previewReport(quest, habit, proof.amount, mode);
+  if (!outcome) {
     throw new Error(
-      `Cannot report a past quest (${quest.dayKey} < ${todayDayKey}). Use Recall for yesterday's unfinished quest.`,
+      quest.reportedAmount > 0
+        ? `Report a total above the ${quest.reportedAmount} already logged today.`
+        : "Reported amount must be a positive number.",
     );
   }
 
-  if (quest.status === "cleared") {
-    throw new Error(`Quest "${quest.id}" is already cleared and cannot be re-cleared.`);
-  }
-  if (quest.status === "missed") {
-    throw new Error(`Quest "${quest.id}" is marked missed and cannot be reported directly.`);
-  }
-
-  if (!Number.isFinite(proof.amount) || proof.amount <= 0) {
-    throw new Error("Reported proof amount must be a positive number.");
-  }
-
-  if (quest.measure === "checkin" && proof.amount < 1) {
-    throw new Error("Check-in quests require full confirmation (amount >= 1).");
-  }
-
-  const mode = options.mode ?? "total";
-  const rawNewAmount =
-    mode === "increment" ? quest.reportedAmount + proof.amount : proof.amount;
-  const reportedAmount = Math.max(quest.reportedAmount, rawNewAmount);
-
-  const fullExp = getFullClearExp(quest.weight);
-  const isFullClear = reportedAmount >= quest.target;
-  const targetTotalExp = isFullClear
-    ? fullExp
-    : calculatePartialExp(reportedAmount, quest.target, quest.weight);
-
-  const nextExpAwarded = Math.min(fullExp, Math.max(quest.expAwarded, targetTotalExp));
-  const expDelta = nextExpAwarded - quest.expAwarded;
-
-  const previousRank = getRankForExp(profile.lifetimeExp).code;
-  const nextLifetimeExp = profile.lifetimeExp + expDelta;
-  const newRank = getRankForExp(nextLifetimeExp).code;
-  const rankChanged = newRank !== previousRank;
-
-  const mendedFracture = isFullClear && habit.streak.health === "fractured";
-
-  const updatedQuest: LockedQuest = {
+  const reported: LockedQuest = {
     ...quest,
-    status: isFullClear ? "cleared" : "partial",
-    reportedAmount,
-    expAwarded: nextExpAwarded,
+    status: outcome.isFullClear ? "cleared" : "partial",
+    reportedAmount: outcome.total,
+    expAwarded: quest.expAwarded + outcome.expDelta,
     proofSource: proof.source,
     completedAt: now.toISOString(),
   };
-
-  const updatedProfile: Profile = {
-    ...profile,
-    lifetimeExp: nextLifetimeExp,
-    lastActiveDayKey:
-      profile.lastActiveDayKey && compareDayKeys(profile.lastActiveDayKey, quest.dayKey) > 0
-        ? profile.lastActiveDayKey
-        : quest.dayKey,
-  };
-
-  let updatedHabit: Habit;
-  if (isFullClear) {
-    const nextCurrent = habit.streak.current + 1;
-    const nextBest = Math.max(habit.streak.best, nextCurrent);
-    const nextStepDownLevel =
-      quest.kind === "step_down"
-        ? Math.max(0, habit.streak.stepDownLevel - 1)
-        : habit.streak.stepDownLevel;
-
-    updatedHabit = {
-      ...habit,
-      streak: {
-        ...habit.streak,
-        current: nextCurrent,
-        best: nextBest,
-        health: "intact",
-        consecutiveMisses: 0,
-        stepDownLevel: nextStepDownLevel,
-        lastClearedDayKey: quest.dayKey,
-        lastEvaluatedDayKey: quest.dayKey,
-        lastPenaltyNotice: null,
-      },
-    };
-  } else {
-    // Partial clear does not advance streak or mend a fracture.
-    updatedHabit = {
-      ...habit,
-      streak: { ...habit.streak },
-    };
-  }
-
-  return {
-    quest: updatedQuest,
-    profile: updatedProfile,
-    habit: updatedHabit,
-    expDelta,
-    rankChanged,
-    previousRank,
-    newRank,
-    mendedFracture,
-  };
+  const nextHabit = outcome.isFullClear ? advanceStreak(habit, quest.dayKey) : habit;
+  return resolveQuest(reported, profile, nextHabit, outcome.expDelta, outcome.mendsFracture);
 }

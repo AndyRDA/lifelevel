@@ -1,189 +1,101 @@
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMemo, useState } from "react";
+import type { DayKey, LockedQuest } from "../game";
+import { ErrorAlert, JsonFilePicker } from "./controls";
 import {
-  compareDayKeys,
-  type DayKey,
-  type LockedQuest,
-} from "../game";
-import { BackupValidationError } from "../storage";
-import {
+  PROOF_SOURCE_LABELS,
+  QUEST_KIND_LABELS,
+  QUEST_STATUS_LABELS,
   formatDayHeading,
-  formatProofSourceLabel,
-  formatQuestKindLabel,
   formatQuestProgress,
-  formatQuestStatusLabel,
 } from "./format";
-import type { ExportResult } from "./useLifeLevel";
+import { useAsyncAction } from "./hooks";
 
-export interface HistoryBackupViewProps {
+interface HistoryBackupViewProps {
   quests: LockedQuest[];
   todayDayKey: DayKey;
-  onExportBackup: () => Promise<ExportResult>;
-  onImportBackup: (rawJson: string) => Promise<void>;
+  onExportBackup: () => Promise<{ filename: string; json: string }>;
+  onImportBackup: (json: string) => Promise<void>;
 }
 
-interface DayGroup {
-  dayKey: DayKey;
-  quests: LockedQuest[];
-  totalExp: number;
+function downloadJson(filename: string, json: string) {
+  const url = URL.createObjectURL(new Blob([json], { type: "application/json;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-export function HistoryBackupView({
-  quests,
-  todayDayKey,
-  onExportBackup,
-  onImportBackup,
-}: HistoryBackupViewProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
+export function HistoryBackupView({ quests, todayDayKey, onExportBackup, onImportBackup }: HistoryBackupViewProps) {
+  const exporter = useAsyncAction();
+  const importer = useAsyncAction();
+  const [status, setStatus] = useState<string | null>(null);
+  const busy = exporter.busy || importer.busy;
 
-  const dayGroups = useMemo<DayGroup[]>(() => {
-    // Show all resolved/missed/partial quests, plus today's reported quests
-    const visibleQuests = quests.filter(
-      (q) => q.status !== "open" || q.dayKey !== todayDayKey,
-    );
-
+  const dayGroups = useMemo(() => {
     const byDay = new Map<DayKey, LockedQuest[]>();
-    for (const quest of visibleQuests) {
-      const list = byDay.get(quest.dayKey);
-      if (list) {
-        list.push(quest);
-      } else {
-        byDay.set(quest.dayKey, [quest]);
-      }
+    for (const quest of quests) {
+      if (quest.status === "open" && quest.dayKey === todayDayKey) continue;
+      byDay.set(quest.dayKey, [...(byDay.get(quest.dayKey) ?? []), quest]);
     }
-
-    const sortedDayKeys = Array.from(byDay.keys()).sort((a, b) =>
-      compareDayKeys(b, a),
-    );
-
-    return sortedDayKeys.map((dayKey) => {
-      const dayQuests = byDay.get(dayKey) ?? [];
-      const totalExp = dayQuests.reduce((sum, q) => sum + q.expAwarded, 0);
-      return { dayKey, quests: dayQuests, totalExp };
-    });
+    return [...byDay]
+      .sort(([a], [b]) => (a < b ? 1 : -1))
+      .map(([dayKey, dayQuests]) => ({
+        dayKey,
+        quests: dayQuests,
+        totalExp: dayQuests.reduce((sum, quest) => sum + quest.expAwarded, 0),
+      }));
   }, [quests, todayDayKey]);
 
-  const handleExport = async () => {
-    setExportStatus(null);
-    setExportError(null);
-    setBusy(true);
-    try {
+  const handleExport = () => {
+    setStatus(null);
+    void exporter.run(async () => {
       const { filename, json } = await onExportBackup();
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-      setExportStatus(`Exported ${filename}`);
-    } catch (err) {
-      setExportError(
-        err instanceof Error ? err.message : "Could not export backup.",
-      );
-    } finally {
-      setBusy(false);
-    }
+      downloadJson(filename, json);
+      setStatus(`Exported ${filename}`);
+    });
   };
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    setImportError(null);
-    setImportStatus(null);
-    setBusy(true);
-    try {
-      const text = await file.text();
-      await onImportBackup(text);
-      setImportStatus(`Restored hunter state from ${file.name}.`);
-    } catch (err) {
-      if (err instanceof BackupValidationError) {
-        setImportError(err.message);
-      } else {
-        setImportError(
-          err instanceof Error ? err.message : "Could not import backup file.",
-        );
-      }
-    } finally {
-      setBusy(false);
-    }
+  const handleImport = (file: File) => {
+    setStatus(null);
+    void importer.run(async () => {
+      await onImportBackup(await file.text());
+      setStatus(`Restored hunter state from ${file.name}.`);
+    });
   };
 
   return (
     <div className="ll-view-stack">
-      {/* Backup & Restore Card */}
       <section className="ll-card" aria-labelledby="backup-heading">
         <p className="ll-kicker">LOCAL VAULT &middot; BACKUP</p>
         <h1 id="backup-heading" className="ll-card-title">
           Export &amp; Restore
         </h1>
         <p className="ll-subcopy">
-          Your progress lives in IndexedDB on this device. Export a JSON snapshot
-          regularly so you can restore your hunter on a fresh browser or phone.
+          Your progress lives in IndexedDB on this device. Export a JSON snapshot regularly so you can restore your
+          hunter on a fresh browser or phone.
         </p>
 
         <div className="ll-backup-actions">
-          <button
-            type="button"
-            className="ll-btn ll-btn--primary"
-            onClick={() => void handleExport()}
-            disabled={busy}
-          >
+          <button type="button" className="ll-btn ll-btn--primary" onClick={handleExport} disabled={busy}>
             Export JSON
           </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="ll-sr-only"
-            onChange={handleFileChange}
-            aria-label="Import LifeLevel backup JSON file"
-          />
-          <button
-            type="button"
-            className="ll-btn ll-btn--secondary"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={busy}
-          >
+          <JsonFilePicker className="ll-btn ll-btn--secondary" disabled={busy} onPick={handleImport}>
             Import JSON
-          </button>
+          </JsonFilePicker>
         </div>
 
-        {exportStatus && (
-          <div className="ll-alert ll-alert--sage ll-mono" role="status">
-            {exportStatus}
-          </div>
-        )}
-
-        {exportError && (
-          <div className="ll-alert ll-alert--ember" role="alert">
-            <strong>Export failed:</strong> {exportError}
-          </div>
-        )}
-
-        {importStatus && (
+        {status && (
           <div className="ll-alert ll-alert--sage" role="status">
-            {importStatus}
+            {status}
           </div>
         )}
-
-        {importError && (
-          <div className="ll-alert ll-alert--ember" role="alert">
-            <strong>Invalid backup:</strong> {importError}
-          </div>
-        )}
+        <ErrorAlert label="Export failed:" message={exporter.error} />
+        <ErrorAlert label="Backup rejected:" message={importer.error} />
       </section>
 
-      {/* Chronological Quest Chronicle */}
       <section className="ll-history-section" aria-labelledby="history-heading">
         <div className="ll-section-header">
           <div>
@@ -200,12 +112,10 @@ export function HistoryBackupView({
         {dayGroups.length === 0 ? (
           <div className="ll-card ll-empty-card">
             <p className="ll-card-title">No quest records yet</p>
-            <p className="ll-subcopy">
-              Cleared, partial, and missed quests appear here grouped by day.
-            </p>
+            <p className="ll-subcopy">Cleared, partial, and missed quests appear here grouped by day.</p>
           </div>
         ) : (
-          <div className="ll-day-groups">
+          <div className="ll-history-section">
             {dayGroups.map((group) => (
               <article key={group.dayKey} className="ll-card ll-day-card">
                 <header className="ll-day-card-head">
@@ -216,43 +126,28 @@ export function HistoryBackupView({
                     </h3>
                     <span className="ll-day-card-key ll-mono">{group.dayKey}</span>
                   </div>
-                  <span className="ll-day-card-exp ll-mono">
-                    +{group.totalExp} EXP
-                  </span>
+                  <span className="ll-day-card-exp ll-mono">+{group.totalExp} EXP</span>
                 </header>
 
-                <ul className="ll-history-list">
+                <ul className="ll-plain-list ll-history-list">
                   {group.quests.map((quest) => (
                     <li key={quest.id} className="ll-history-row">
                       <div className="ll-history-main">
                         <div className="ll-history-title-row">
                           <span className="ll-history-name">{quest.habitName}</span>
                           {quest.kind !== "standard" && (
-                            <span className="ll-tag ll-tag--stone ll-mono">
-                              {formatQuestKindLabel(quest.kind)}
-                            </span>
+                            <span className="ll-tag ll-tag--stone ll-mono">{QUEST_KIND_LABELS[quest.kind]}</span>
                           )}
-                          {quest.recalled && (
-                            <span className="ll-tag ll-tag--amber ll-mono">
-                              Recalled
-                            </span>
-                          )}
+                          {quest.recalled && <span className="ll-tag ll-tag--amber ll-mono">Recalled</span>}
                         </div>
                         <div className="ll-history-sub ll-mono">
                           <span>{formatQuestProgress(quest)}</span>
-                          {quest.proofSource && (
-                            <span>
-                              &middot; {formatProofSourceLabel(quest.proofSource)}
-                            </span>
-                          )}
+                          {quest.proofSource && <span>&middot; {PROOF_SOURCE_LABELS[quest.proofSource]}</span>}
                         </div>
                       </div>
-
                       <div className="ll-history-right">
-                        <span
-                          className={`ll-status-pill ll-mono ll-status-pill--${quest.status}`}
-                        >
-                          {formatQuestStatusLabel(quest.status)}
+                        <span className={`ll-status-pill ll-mono ll-status-pill--${quest.status}`}>
+                          {QUEST_STATUS_LABELS[quest.status]}
                         </span>
                         <span className="ll-history-exp ll-mono">
                           {quest.expAwarded > 0 ? `+${quest.expAwarded} EXP` : "0 EXP"}

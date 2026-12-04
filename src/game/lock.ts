@@ -1,342 +1,142 @@
-import {
-  addDays,
-  compareDayKeys,
-  diffDayKeys,
-  getDayKey,
-  getNextDayKey,
-  getPreviousDayKey,
-} from "./day";
+import { addDays, diffDayKeys, getDayKey } from "./day";
+import { getStreakHealth } from "./streak";
 import {
   RECOVERY_TARGET_RATIO,
+  STEP_DOWN_RATIO,
   type DayKey,
   type Habit,
-  type HabitMeasure,
-  type HabitStreakState,
-  type LockDayResult,
   type LockedQuest,
   type QuestKind,
 } from "./types";
 
-/**
- * Builds the deterministic `LockedQuest.id` for a `(dayKey, habitId)` pair.
- */
 export function makeQuestId(dayKey: DayKey, habitId: string): string {
   return `${dayKey}:${habitId}`;
 }
 
-/**
- * Computes the 60% recovery target (rounded, minimum 1) after a single missed day.
- */
-export function computeRecoveryTarget(baseTarget: number, measure: HabitMeasure): number {
-  if (measure === "checkin" || baseTarget <= 1) {
-    return 1;
-  }
+export function computeRecoveryTarget(baseTarget: number): number {
   return Math.max(1, Math.round(baseTarget * RECOVERY_TARGET_RATIO));
 }
 
-/**
- * Computes the stepped-down target after a streak break (each step drops by 20% of
- * `baseTarget`, at least 1 per step, floored at 1).
- */
-export function computeStepDownTarget(
-  baseTarget: number,
-  stepDownLevel: number,
-  measure: HabitMeasure,
-): number {
-  if (measure === "checkin" || baseTarget <= 1 || stepDownLevel <= 0) {
-    return Math.max(1, Math.round(baseTarget));
-  }
-
-  const stepSize = Math.max(1, Math.round(baseTarget * 0.2));
-  return Math.max(1, Math.round(baseTarget) - stepSize * stepDownLevel);
+export function computeStepDownTarget(baseTarget: number, stepDownLevel: number): number {
+  const stepSize = Math.max(1, Math.round(baseTarget * STEP_DOWN_RATIO));
+  return Math.max(1, baseTarget - stepSize * stepDownLevel);
 }
 
-function formatTargetWithUnit(target: number, measure: HabitMeasure, unit?: string): string {
-  if (measure === "checkin") {
-    return "check-in";
-  }
-  if (unit) {
-    return `${target} ${unit}`;
-  }
-  if (measure === "duration") {
-    return `${target} min`;
-  }
-  return `${target}`;
-}
-
-/**
- * Builds the concise 1-line System penalty notice emitted when a streak breaks.
- */
-export function formatStreakBreakNotice(
-  habitName: string,
-  steppedTarget: number,
-  measure: HabitMeasure,
-  unit?: string,
-): string {
-  if (measure === "checkin") {
-    return `Streak broken on "${habitName}". Next quest resets to a fresh start; rank holds.`;
-  }
-  return `Streak broken on "${habitName}". Target stepped down to ${formatTargetWithUnit(steppedTarget, measure, unit)}; rank holds.`;
-}
-
-function formatRecoveryNotice(
-  habitName: string,
-  recoveryTarget: number,
-  measure: HabitMeasure,
-  unit?: string,
-): string {
-  if (measure === "checkin") {
-    return `Streak fractured on "${habitName}". Clear this recovery quest to mend it for full EXP.`;
-  }
-  return `Streak fractured on "${habitName}". Recovery target set to ${formatTargetWithUnit(recoveryTarget, measure, unit)} — clear to mend for full EXP.`;
-}
-
-/**
- * Evaluates a single habit across all unevaluated days strictly prior to `todayDayKey`.
- */
-function evaluateMissedDaysForHabit(
+/** Applies every not-yet-evaluated day before today to the habit's streak. */
+function evaluateMissedDays(
   habit: Habit,
   todayDayKey: DayKey,
   questsById: ReadonlyMap<string, LockedQuest>,
-): { habit: Habit; newPenaltyNotice: string | null } {
-  const yesterdayDayKey = getPreviousDayKey(todayDayKey);
-  const createdDayKey = getDayKey(new Date(habit.createdAt));
-
-  // Find earliest day that still needs evaluation.
-  let startDayKey: DayKey;
-  if (habit.streak.lastEvaluatedDayKey !== null) {
-    startDayKey = getNextDayKey(habit.streak.lastEvaluatedDayKey);
-  } else {
-    // Never evaluated yet: begin at the earlier of habit creation day or any prior quest day.
-    startDayKey = createdDayKey;
-    for (const quest of questsById.values()) {
-      if (
-        quest.habitId === habit.id &&
-        compareDayKeys(quest.dayKey, todayDayKey) < 0 &&
-        compareDayKeys(quest.dayKey, startDayKey) < 0
-      ) {
-        startDayKey = quest.dayKey;
-      }
-    }
+): Habit {
+  const startDayKey =
+    habit.streak.lastEvaluatedDayKey === null
+      ? getDayKey(new Date(habit.createdAt))
+      : addDays(habit.streak.lastEvaluatedDayKey, 1);
+  const dayCount = diffDayKeys(startDayKey, todayDayKey);
+  if (dayCount <= 0) {
+    return habit;
   }
 
-  // Nothing prior to today needs evaluation.
-  if (compareDayKeys(startDayKey, yesterdayDayKey) > 0) {
-    return {
-      habit: { ...habit, streak: { ...habit.streak } },
-      newPenaltyNotice: null,
-    };
-  }
+  const streak = { ...habit.streak };
+  for (let offset = 0; offset < dayCount; offset += 1) {
+    const dayKey = addDays(startDayKey, offset);
+    const quest = questsById.get(makeQuestId(dayKey, habit.id));
+    // A partial clear holds the streak, except on a recovery quest, where it fails recovery.
+    const held =
+      quest?.status === "cleared" || (quest?.status === "partial" && quest.kind !== "recovery");
 
-  const streak: HabitStreakState = { ...habit.streak };
-  let newPenaltyNotice: string | null = null;
-  const totalDays = diffDayKeys(startDayKey, yesterdayDayKey) + 1;
-
-  for (let offset = 0; offset < totalDays; offset += 1) {
-    const evalDayKey = addDays(startDayKey, offset);
-    const quest = questsById.get(makeQuestId(evalDayKey, habit.id));
-
-    if (quest?.status === "cleared") {
-      // Already cleared; keep streak state intact and record evaluation.
-      streak.lastEvaluatedDayKey = evalDayKey;
-      continue;
-    }
-
-    if (quest?.status === "partial") {
-      // A partial clear on a standard/step_down quest holds the streak without advancing
-      // or fracturing it. Failing to finish a recovery quest, however, fails recovery.
-      if (quest.kind !== "recovery") {
-        streak.lastEvaluatedDayKey = evalDayKey;
-        continue;
+    if (!held) {
+      streak.consecutiveMisses += 1;
+      if (streak.consecutiveMisses >= 2) {
+        streak.current = 0;
+        // Every missed day after the break steps down once more, app opened or not,
+        // until the stepped target reaches the floor of 1.
+        if (computeStepDownTarget(habit.target, streak.stepDownLevel) > 1) {
+          streak.stepDownLevel += 1;
+        }
       }
     }
-
-    // Missed day (either quest stayed open -> missed, failed recovery, or app not opened).
-    streak.consecutiveMisses += 1;
-
-    if (streak.consecutiveMisses === 1) {
-      streak.health = "fractured";
-      streak.lastPenaltyNotice = null;
-    } else {
-      streak.health = "broken";
-      streak.current = 0;
-
-      // Every missed day after the break steps the target down once more, whether or not
-      // the app was opened; once the target sits at the floor of 1 the level stops growing.
-      if (computeStepDownTarget(habit.target, streak.stepDownLevel, habit.measure) > 1) {
-        streak.stepDownLevel += 1;
-      }
-
-      const steppedTarget = computeStepDownTarget(
-        habit.target,
-        streak.stepDownLevel,
-        habit.measure,
-      );
-      const penalty = formatStreakBreakNotice(
-        habit.name,
-        steppedTarget,
-        habit.measure,
-        habit.unit,
-      );
-      streak.lastPenaltyNotice = penalty;
-      newPenaltyNotice = penalty;
-    }
-
-    streak.lastEvaluatedDayKey = evalDayKey;
+    streak.lastEvaluatedDayKey = dayKey;
   }
+  return { ...habit, streak };
+}
+
+function createQuest(habit: Habit, dayKey: DayKey, now: Date): LockedQuest {
+  const health = getStreakHealth(habit.streak);
+  const kind: QuestKind =
+    health === "fractured" ? "recovery" : health === "broken" ? "step_down" : "standard";
+  const target =
+    kind === "recovery"
+      ? computeRecoveryTarget(habit.target)
+      : kind === "step_down"
+        ? computeStepDownTarget(habit.target, habit.streak.stepDownLevel)
+        : habit.target;
 
   return {
-    habit: {
-      ...habit,
-      streak,
-    },
-    newPenaltyNotice,
+    id: makeQuestId(dayKey, habit.id),
+    dayKey,
+    habitId: habit.id,
+    habitName: habit.name,
+    measure: habit.measure,
+    unit: habit.unit,
+    weight: habit.weight,
+    physical: habit.physical,
+    kind,
+    baseTarget: habit.target,
+    target,
+    status: "open",
+    reportedAmount: 0,
+    expAwarded: 0,
+    proofSource: null,
+    recalled: false,
+    lockedAt: now.toISOString(),
+    completedAt: null,
   };
 }
 
+export interface LockDayResult {
+  dayKey: DayKey;
+  /** Same order as the input; habits that needed no evaluation keep their identity. */
+  habits: Habit[];
+  lockedQuests: LockedQuest[];
+  missedQuests: LockedQuest[];
+}
+
 /**
- * Locks today's quests for all active habits and rolls over any prior-day open quests.
- *
- * Guarantees:
- * - Already-locked quests for `todayDayKey` are NEVER overwritten (target lock immutability).
- * - Prior-day quests still in `"open"` status are rolled over to `"missed"`.
- * - 1st missed day fractures the streak and issues a 60% recovery quest (rounded, min 1).
- * - 2nd consecutive missed day breaks the streak, steps the target down by one step for
- *   the following quest, and attaches a 1-line System penalty notice.
- * - Idempotent when called repeatedly on the same day.
+ * Rolls earlier open quests over to missed and locks today's quest for each active habit.
+ * A quest already locked today is never touched, so calling this again the same day is a no-op.
  */
 export function lockDay(
   habits: readonly Habit[],
-  existingQuests: readonly LockedQuest[],
+  quests: readonly LockedQuest[],
   now: Date,
 ): LockDayResult {
-  if (Number.isNaN(now.getTime())) {
-    throw new Error("Invalid Date passed to lockDay.");
-  }
-
-  const todayDayKey = getDayKey(now);
-  const lockedAtIso = now.toISOString();
-
-  // Step 1: Roll over any prior-day "open" quests to "missed" (do not mutate inputs).
-  const rolledOverQuests: LockedQuest[] = [];
+  const dayKey = getDayKey(now);
   const questsById = new Map<string, LockedQuest>();
-
-  for (const quest of existingQuests) {
-    if (compareDayKeys(quest.dayKey, todayDayKey) < 0 && quest.status === "open") {
-      const missedQuest: LockedQuest = {
-        ...quest,
-        status: "missed",
-      };
-      rolledOverQuests.push(missedQuest);
-      questsById.set(missedQuest.id, missedQuest);
+  const missedQuests: LockedQuest[] = [];
+  for (const quest of quests) {
+    if (quest.status === "open" && quest.dayKey < dayKey) {
+      const missed: LockedQuest = { ...quest, status: "missed" };
+      missedQuests.push(missed);
+      questsById.set(missed.id, missed);
     } else {
-      questsById.set(quest.id, { ...quest });
+      questsById.set(quest.id, quest);
     }
   }
 
-  // Step 2: Evaluate missed days and lock today's quest for each active habit.
-  const updatedHabits: Habit[] = [];
-  const notices: string[] = [];
-  const todayQuestsById = new Map<string, LockedQuest>();
-
-  for (const quest of questsById.values()) {
-    if (quest.dayKey === todayDayKey) {
-      todayQuestsById.set(quest.id, quest);
+  const lockedQuests: LockedQuest[] = [];
+  const nextHabits = habits.map((habit) => {
+    if (habit.status !== "active" || questsById.has(makeQuestId(dayKey, habit.id))) {
+      return habit;
     }
-  }
+    const evaluated = evaluateMissedDays(habit, dayKey, questsById);
+    lockedQuests.push(createQuest(evaluated, dayKey, now));
+    return evaluated;
+  });
 
-  for (const habit of habits) {
-    if (habit.status !== "active") {
-      updatedHabits.push({ ...habit, streak: { ...habit.streak } });
-      continue;
-    }
-
-    const todayQuestId = makeQuestId(todayDayKey, habit.id);
-    const existingTodayQuest = todayQuestsById.get(todayQuestId);
-
-    if (existingTodayQuest) {
-      // Today is already locked for this habit: preserve locked snapshot verbatim.
-      updatedHabits.push({ ...habit, streak: { ...habit.streak } });
-      continue;
-    }
-
-    const { habit: evaluatedHabit, newPenaltyNotice } = evaluateMissedDaysForHabit(
-      habit,
-      todayDayKey,
-      questsById,
-    );
-
-    let kind: QuestKind = "standard";
-    let target = evaluatedHabit.target;
-    let systemNotice: string | null = null;
-
-    if (evaluatedHabit.streak.health === "fractured") {
-      kind = "recovery";
-      target = computeRecoveryTarget(evaluatedHabit.target, evaluatedHabit.measure);
-      systemNotice = formatRecoveryNotice(
-        evaluatedHabit.name,
-        target,
-        evaluatedHabit.measure,
-        evaluatedHabit.unit,
-      );
-      notices.push(systemNotice);
-    } else if (evaluatedHabit.streak.health === "broken") {
-      kind = "step_down";
-      target = computeStepDownTarget(
-        evaluatedHabit.target,
-        evaluatedHabit.streak.stepDownLevel,
-        evaluatedHabit.measure,
-      );
-      systemNotice =
-        newPenaltyNotice ??
-        evaluatedHabit.streak.lastPenaltyNotice ??
-        formatStreakBreakNotice(
-          evaluatedHabit.name,
-          target,
-          evaluatedHabit.measure,
-          evaluatedHabit.unit,
-        );
-      notices.push(systemNotice);
-    }
-
-    const lockedQuest: LockedQuest = {
-      id: todayQuestId,
-      dayKey: todayDayKey,
-      habitId: evaluatedHabit.id,
-      habitName: evaluatedHabit.name,
-      measure: evaluatedHabit.measure,
-      ...(evaluatedHabit.unit !== undefined ? { unit: evaluatedHabit.unit } : {}),
-      weight: evaluatedHabit.weight,
-      physical: evaluatedHabit.physical,
-      kind,
-      baseTarget: evaluatedHabit.target,
-      target,
-      status: "open",
-      reportedAmount: 0,
-      expAwarded: 0,
-      proofSource: null,
-      recalled: false,
-      systemNotice,
-      lockedAt: lockedAtIso,
-      completedAt: null,
-    };
-
-    todayQuestsById.set(lockedQuest.id, lockedQuest);
-    updatedHabits.push(evaluatedHabit);
-  }
-
-  return {
-    dayKey: todayDayKey,
-    quests: Array.from(todayQuestsById.values()),
-    updatedHabits,
-    rolledOverQuests,
-    notices,
-  };
+  return { dayKey, habits: nextHabits, lockedQuests, missedQuests };
 }
 
-/**
- * Returns true when today has at least one locked quest and every quest for today is cleared.
- */
 export function isDaySatisfied(todayQuests: readonly LockedQuest[]): boolean {
   return todayQuests.length > 0 && todayQuests.every((quest) => quest.status === "cleared");
 }
