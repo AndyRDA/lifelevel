@@ -152,7 +152,6 @@ function evaluateMissedDaysForHabit(
     }
 
     // Missed day (either quest stayed open -> missed, failed recovery, or app not opened).
-    const wasAlreadyBroken = streak.health === "broken";
     streak.consecutiveMisses += 1;
 
     if (streak.consecutiveMisses === 1) {
@@ -162,9 +161,9 @@ function evaluateMissedDaysForHabit(
       streak.health = "broken";
       streak.current = 0;
 
-      // Drop target by one step on the transition to broken (2nd consecutive miss),
-      // or when a locked step_down quest itself was missed on a later day.
-      if (!wasAlreadyBroken || quest !== undefined) {
+      // Every missed day after the break steps the target down once more, whether or not
+      // the app was opened; once the target sits at the floor of 1 the level stops growing.
+      if (computeStepDownTarget(habit.target, streak.stepDownLevel, habit.measure) > 1) {
         streak.stepDownLevel += 1;
       }
 
@@ -281,10 +280,7 @@ export function lockDay(
         evaluatedHabit.unit,
       );
       notices.push(systemNotice);
-    } else if (
-      evaluatedHabit.streak.health === "broken" &&
-      evaluatedHabit.streak.stepDownLevel > 0
-    ) {
+    } else if (evaluatedHabit.streak.health === "broken") {
       kind = "step_down";
       target = computeStepDownTarget(
         evaluatedHabit.target,

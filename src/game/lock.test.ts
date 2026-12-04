@@ -261,21 +261,23 @@ describe("day locking, target immutability, recovery & step-down", () => {
       expect(lock5.quests[0]?.target).toBe(20);
     });
 
-    it("handles a multi-day absence cleanly without collapsing target to 1", () => {
+    function clearFirstDay(target = 20) {
       const day1 = new Date(2026, 11, 1, 9, 0, 0);
-      const profile = createProfile("Hunter", day1);
-      const habit = makeSquatsHabit(day1, 20);
-
-      const lock1 = lockDay([habit], [], day1);
-      const rep1 = reportQuest(
+      const profile = { ...createProfile("Hunter", day1), lifetimeExp: 120 };
+      const lock1 = lockDay([makeSquatsHabit(day1, target)], [], day1);
+      return reportQuest(
         lock1.quests[0]!,
-        { amount: 20, source: "honor" },
+        { amount: target, source: "honor" },
         profile,
         lock1.updatedHabits[0]!,
         new Date(2026, 11, 1, 10, 0, 0),
       );
+    }
 
-      // Hunter disappears for 5 full days (Dec 2, 3, 4, 5, 6 missed) and returns Dec 7
+    it("steps the target down for every missed day after the break while the app stays closed", () => {
+      const rep1 = clearFirstDay();
+
+      // Dec 2–6 missed without opening the app: fracture, break, then three more steps.
       const lock7 = lockDay([rep1.habit], [rep1.quest], new Date(2026, 11, 7, 9, 0, 0));
       const updatedHabit = lock7.updatedHabits[0]!;
       const quest7 = lock7.quests[0]!;
@@ -283,10 +285,58 @@ describe("day locking, target immutability, recovery & step-down", () => {
       expect(updatedHabit.streak.health).toBe("broken");
       expect(updatedHabit.streak.current).toBe(0);
       expect(updatedHabit.streak.consecutiveMisses).toBe(5);
-      expect(updatedHabit.streak.stepDownLevel).toBe(1);
+      expect(updatedHabit.streak.stepDownLevel).toBe(4);
       expect(quest7.kind).toBe("step_down");
-      expect(quest7.target).toBe(16);
+      expect(quest7.target).toBe(4);
       expect(quest7.systemNotice).toMatch(/streak broken/i);
+      expect(rep1.profile.lifetimeExp).toBe(130);
+    });
+
+    it("steps down the same whether or not the app was opened on the missed days", () => {
+      const rep1 = clearFirstDay();
+
+      let habits = [rep1.habit];
+      let quests: LockedQuest[] = [rep1.quest];
+      for (let day = 2; day <= 6; day += 1) {
+        const lock = lockDay(habits, quests, new Date(2026, 11, day, 9, 0, 0));
+        habits = lock.updatedHabits;
+        quests = [
+          ...quests.filter((q) => !lock.rolledOverQuests.some((m) => m.id === q.id)),
+          ...lock.rolledOverQuests,
+          ...lock.quests,
+        ];
+      }
+      const lock7 = lockDay(habits, quests, new Date(2026, 11, 7, 9, 0, 0));
+
+      expect(lock7.updatedHabits[0]?.streak.stepDownLevel).toBe(4);
+      expect(lock7.quests[0]?.target).toBe(4);
+    });
+
+    it("floors the stepped-down target at 1 and stops growing the step-down level there", () => {
+      const rep1 = clearFirstDay();
+
+      const lock = lockDay([rep1.habit], [rep1.quest], new Date(2026, 11, 15, 9, 0, 0));
+
+      expect(lock.updatedHabits[0]?.streak.consecutiveMisses).toBe(13);
+      expect(lock.updatedHabits[0]?.streak.stepDownLevel).toBe(5);
+      expect(lock.quests[0]?.kind).toBe("step_down");
+      expect(lock.quests[0]?.target).toBe(1);
+    });
+
+    it("still issues a step-down quest for a check-in habit whose target cannot drop", () => {
+      const day1 = new Date(2026, 11, 1, 9, 0, 0);
+      const checkin = createHabit(
+        { name: "Meditate", measure: "checkin", target: 1, weight: "standard", physical: false },
+        [],
+        day1,
+        "h-checkin",
+      );
+
+      const lock = lockDay([checkin], [], new Date(2026, 11, 4, 9, 0, 0));
+
+      expect(lock.updatedHabits[0]?.streak.health).toBe("broken");
+      expect(lock.quests[0]?.kind).toBe("step_down");
+      expect(lock.quests[0]?.target).toBe(1);
     });
   });
 
