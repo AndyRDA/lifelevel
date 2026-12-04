@@ -3,6 +3,7 @@ import {
   getFullClearExp,
   parseDayKey,
   type DayKey,
+  type Habit,
   type HabitMeasure,
   type HabitWeight,
   type LockedQuest,
@@ -174,6 +175,24 @@ export function formatDawnCountdown(msUntilDawn: number): string {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+/**
+ * A recovery notice only holds while its habit is still fractured: Recall can mend the
+ * fracture after today's recovery quest was locked, and the notice must not outlive it.
+ */
+export function getSystemNotices(
+  todayQuests: readonly LockedQuest[],
+  habits: readonly Habit[],
+): string[] {
+  const notices = new Set<string>();
+  for (const quest of todayQuests) {
+    if (!quest.systemNotice || quest.status === "cleared") continue;
+    const habit = habits.find((h) => h.id === quest.habitId);
+    if (quest.kind === "recovery" && habit?.streak.health !== "fractured") continue;
+    notices.add(quest.systemNotice);
+  }
+  return [...notices];
 }
 
 export interface ReportPreview {

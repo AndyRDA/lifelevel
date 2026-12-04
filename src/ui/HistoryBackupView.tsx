@@ -36,6 +36,7 @@ export function HistoryBackupView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -68,7 +69,7 @@ export function HistoryBackupView({
 
   const handleExport = async () => {
     setExportStatus(null);
-    setImportError(null);
+    setExportError(null);
     setBusy(true);
     try {
       const { filename, json } = await onExportBackup();
@@ -83,7 +84,7 @@ export function HistoryBackupView({
       window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
       setExportStatus(`Exported ${filename}`);
     } catch (err) {
-      setImportError(
+      setExportError(
         err instanceof Error ? err.message : "Could not export backup.",
       );
     } finally {
@@ -160,6 +161,12 @@ export function HistoryBackupView({
         {exportStatus && (
           <div className="ll-alert ll-alert--sage ll-mono" role="status">
             {exportStatus}
+          </div>
+        )}
+
+        {exportError && (
+          <div className="ll-alert ll-alert--ember" role="alert">
+            <strong>Export failed:</strong> {exportError}
           </div>
         )}
 

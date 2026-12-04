@@ -618,6 +618,52 @@ describe("LifeLevelStore IndexedDB persistence", () => {
     });
   });
 
+  describe("Atomic commit", () => {
+    it("writes profile, habits, quests and timer deletions together", async () => {
+      const { store } = createTestStore("commit");
+      const timer = makeTimer({ questId: "2026-12-03:habit-squats", habitId: "habit-squats" });
+      await store.saveActiveTimer(timer);
+
+      const profile = makeProfile({ lifetimeExp: 440 });
+      const habit = makeHabit();
+      const quest = makeQuest();
+      await store.commit({
+        profile,
+        habits: [habit],
+        quests: [quest],
+        deleteTimerIds: [timer.questId],
+      });
+
+      expect(await store.getProfile()).toEqual(profile);
+      expect(await store.getHabits()).toEqual([habit]);
+      expect(await store.getAllQuests()).toEqual([quest]);
+      expect(await store.getAllActiveTimers()).toEqual([]);
+    });
+
+    it("rolls back every store when one write in the commit fails", async () => {
+      const { store } = createTestStore("commit-rollback");
+      const before = makeProfile({ lifetimeExp: 100 });
+      const timer = makeTimer();
+      await store.saveProfile(before);
+      await store.saveActiveTimer(timer);
+
+      const questWithoutKey = { ...makeQuest(), id: undefined } as unknown as LockedQuest;
+      await expect(
+        store.commit({
+          profile: makeProfile({ lifetimeExp: 120 }),
+          habits: [makeHabit()],
+          quests: [questWithoutKey],
+          deleteTimerIds: [timer.questId],
+        }),
+      ).rejects.toThrow();
+
+      expect(await store.getProfile()).toEqual(before);
+      expect(await store.getHabits()).toEqual([]);
+      expect(await store.getAllQuests()).toEqual([]);
+      expect(await store.getAllActiveTimers()).toEqual([timer]);
+    });
+  });
+
   describe("Isolated storage instances", () => {
     it("isolates data across multiple createStorage(uniqueDbName) instances", async () => {
       const { store: storeA } = createTestStore("isolated-a");

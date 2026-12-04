@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createHabit, createProfile, lockDay, reportQuest } from "../game";
+import { applyRecall, createHabit, createProfile, lockDay, reportQuest } from "../game";
 import {
   formatDawnCountdown,
   formatDayHeading,
   formatTarget,
+  getSystemNotices,
   previewQuestReport,
 } from "./format";
 
@@ -76,6 +77,41 @@ describe("UI formatting and report preview helpers", () => {
     expect(finishPreview.isFullClear).toBe(true);
     expect(finishPreview.expDelta).toBe(finishResult.expDelta);
     expect(finishPreview.totalExpForQuest).toBe(20);
+  });
+
+  it("drops today's recovery notice once Recall has mended the fracture", () => {
+    const day1 = new Date(2026, 11, 1, 9, 0, 0);
+    const day2 = new Date(2026, 11, 2, 9, 0, 0);
+    const day3 = new Date(2026, 11, 3, 9, 0, 0);
+    const profile = createProfile("Hunter", day1);
+    const habit = createHabit(
+      { name: "Squats", measure: "count", target: 20, weight: "standard", physical: true },
+      [],
+      day1,
+      "h1",
+    );
+
+    const lock1 = lockDay([habit], [], day1);
+    const cleared = reportQuest(
+      lock1.quests[0]!,
+      { amount: 20, source: "honor" },
+      profile,
+      lock1.updatedHabits[0]!,
+      day1,
+    );
+    const lock2 = lockDay([cleared.habit], [cleared.quest], day2);
+    const lock3 = lockDay(lock2.updatedHabits, [cleared.quest, ...lock2.quests], day3);
+    const recoveryQuest = lock3.quests[0]!;
+    const missedQuest = lock3.rolledOverQuests[0]!;
+    expect(recoveryQuest.kind).toBe("recovery");
+
+    expect(getSystemNotices([recoveryQuest], lock3.updatedHabits)).toEqual([
+      recoveryQuest.systemNotice,
+    ]);
+
+    const recalled = applyRecall(missedQuest, cleared.profile, lock3.updatedHabits[0]!, day3);
+    expect(recalled.habit.streak.health).toBe("intact");
+    expect(getSystemNotices([recoveryQuest], [recalled.habit])).toEqual([]);
   });
 
   it("computes incremental duration timer previews and fracture mending accurately", () => {

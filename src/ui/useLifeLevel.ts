@@ -41,7 +41,9 @@ import {
   serializeBackup,
   storage,
   type LifeLevelStore,
+  type StoreChanges,
 } from "../storage";
+import { getSystemNotices } from "./format";
 
 export interface SessionNotice {
   id: string;
@@ -100,7 +102,7 @@ export interface LifeLevelActions {
   exportBackupJson: () => Promise<ExportResult>;
   importBackupJson: (rawJson: string) => Promise<void>;
   dismissSessionNotice: (id: string) => void;
-  refreshNow: () => Promise<void>;
+  reload: () => Promise<void>;
 }
 
 function habitsChanged(before: readonly Habit[], after: readonly Habit[]): Habit[] {
@@ -181,6 +183,7 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
       currentQuests: LockedQuest[],
       currentTimers: ActiveTimer[],
       targetNow: Date,
+      extraChanges: StoreChanges = {},
     ) => {
       lastDayKeyRef.current = getDayKey(targetNow);
 
@@ -227,20 +230,15 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
         );
       });
 
-      if (questsToPersist.length > 0) {
-        await store.saveQuests(questsToPersist);
-      }
-      if (changedHabits.length > 0) {
-        await store.saveHabits(changedHabits);
-      }
-      if (profileChanged) {
-        await store.saveProfile(nextProfile);
-      }
-      if (staleTimers.length > 0) {
-        await Promise.all(
-          staleTimers.map((timer) => store.deleteActiveTimer(timer.questId)),
-        );
-      }
+      await store.commit({
+        profile: profileChanged ? nextProfile : extraChanges.profile,
+        habits: [...(extraChanges.habits ?? []), ...changedHabits],
+        quests: [...(extraChanges.quests ?? []), ...questsToPersist],
+        deleteTimerIds: [
+          ...(extraChanges.deleteTimerIds ?? []),
+          ...staleTimers.map((timer) => timer.questId),
+        ],
+      });
 
       const nextTimers =
         staleTimers.length > 0
@@ -259,6 +257,7 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
   );
 
   const loadFromStorageAndSync = useCallback(async () => {
+    setLoading(true);
     try {
       const targetNow = new Date();
       const [loadedProfile, loadedHabits, loadedQuests, loadedTimers] =
@@ -406,21 +405,10 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
     [activeTimers],
   );
 
-  const systemNotices = useMemo(() => {
-    const seen = new Set<string>();
-    const notices: string[] = [];
-    for (const quest of activeTodayQuests) {
-      if (
-        quest.systemNotice &&
-        quest.status !== "cleared" &&
-        !seen.has(quest.systemNotice)
-      ) {
-        seen.add(quest.systemNotice);
-        notices.push(quest.systemNotice);
-      }
-    }
-    return notices;
-  }, [activeTodayQuests]);
+  const systemNotices = useMemo(
+    () => getSystemNotices(activeTodayQuests, habits),
+    [activeTodayQuests, habits],
+  );
 
   // Actions
   const awaken = useCallback(
@@ -443,9 +431,11 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
         lastActiveDayKey: lockResult.dayKey,
       };
 
-      await store.saveProfile(finalProfile);
-      await store.saveHabits(lockResult.updatedHabits);
-      await store.saveQuests(lockResult.quests);
+      await store.commit({
+        profile: finalProfile,
+        habits: lockResult.updatedHabits,
+        quests: lockResult.quests,
+      });
 
       lastDayKeyRef.current = lockResult.dayKey;
       setProfile(finalProfile);
@@ -462,8 +452,13 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
     [store, pushSessionNotice],
   );
 
-  const reportQuestProgress = useCallback(
-    async (questId: string, proof: Proof, options?: ReportQuestOptions) => {
+  const recordReport = useCallback(
+    async (
+      questId: string,
+      proof: Proof,
+      options: ReportQuestOptions | undefined,
+      stoppedTimerId: string | null,
+    ) => {
       const currentProfile = profileRef.current;
       if (!currentProfile) {
         throw new Error("No hunter profile loaded.");
@@ -495,23 +490,21 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
         options,
       );
 
-      await Promise.all([
-        store.saveQuest(result.quest),
-        store.saveProfile(result.profile),
-        store.saveHabit(result.habit),
-      ]);
+      const dropTimer =
+        stoppedTimerId !== null ||
+        (result.quest.status === "cleared" &&
+          timersRef.current.some((t) => t.questId === questId));
 
-      // Clear any active timer on this quest once it reaches full clear
-      let nextTimers = timersRef.current;
-      if (
-        result.quest.status === "cleared" &&
-        nextTimers.some((t) => t.questId === questId)
-      ) {
-        await store.deleteActiveTimer(questId);
-        nextTimers = nextTimers.filter((t) => t.questId !== questId);
-        setActiveTimers(nextTimers);
+      await store.commit({
+        quests: [result.quest],
+        profile: result.profile,
+        habits: [result.habit],
+        deleteTimerIds: dropTimer ? [questId] : [],
+      });
+
+      if (dropTimer) {
+        setActiveTimers((prev) => prev.filter((t) => t.questId !== questId));
       }
-
       setProfile(result.profile);
       setHabits((prev) =>
         prev.map((h) => (h.id === result.habit.id ? result.habit : h)),
@@ -545,6 +538,12 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
     [store, checkDayRollover, pushSessionNotice],
   );
 
+  const reportQuestProgress = useCallback(
+    (questId: string, proof: Proof, options?: ReportQuestOptions) =>
+      recordReport(questId, proof, options, null),
+    [recordReport],
+  );
+
   const applyWeeklyRecall = useCallback(
     async (questId: string) => {
       const currentProfile = profileRef.current;
@@ -565,11 +564,11 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
 
       const result = applyRecall(quest, currentProfile, habit, targetNow);
 
-      await Promise.all([
-        store.saveQuest(result.quest),
-        store.saveProfile(result.profile),
-        store.saveHabit(result.habit),
-      ]);
+      await store.commit({
+        quests: [result.quest],
+        profile: result.profile,
+        habits: [result.habit],
+      });
 
       setProfile(result.profile);
       setHabits((prev) =>
@@ -604,13 +603,13 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
       const newHabit = createHabit(input, habitsRef.current, targetNow);
       const nextHabits = [...habitsRef.current, newHabit];
 
-      await store.saveHabit(newHabit);
       await syncDayLockForState(
         currentProfile,
         nextHabits,
         questsRef.current,
         timersRef.current,
         targetNow,
+        { habits: [newHabit] },
       );
       pushSessionNotice(
         `Registered "${newHabit.name}" and locked today's quest.`,
@@ -628,7 +627,7 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
       }
 
       const updated = updateHabit(existing, updates);
-      await store.saveHabit(updated);
+      await store.commit({ habits: [updated] });
 
       setHabits((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
       pushSessionNotice(
@@ -648,17 +647,13 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
       const targetNow = new Date();
       const retired = retireHabit(existing, targetNow);
 
-      await store.saveHabit(retired);
-
-      // Remove any running timer belonging to the retired habit
       const timersToDrop = timersRef.current.filter((t) => t.habitId === habitId);
-      if (timersToDrop.length > 0) {
-        await Promise.all(
-          timersToDrop.map((t) => store.deleteActiveTimer(t.questId)),
-        );
-        setActiveTimers((prev) => prev.filter((t) => t.habitId !== habitId));
-      }
+      await store.commit({
+        habits: [retired],
+        deleteTimerIds: timersToDrop.map((t) => t.questId),
+      });
 
+      setActiveTimers((prev) => prev.filter((t) => t.habitId !== habitId));
       setHabits((prev) => prev.map((h) => (h.id === retired.id ? retired : h)));
       pushSessionNotice(
         `Retired "${retired.name}". Historical logs and EXP remain intact.`,
@@ -682,28 +677,19 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
         targetNow,
       );
 
-      await store.saveHabits([result.retiredHabit, result.createdHabit]);
-
-      // Remove any running timer belonging to the retired habit
       const timersToDrop = timersRef.current.filter(
         (t) => t.habitId === retireHabitId,
       );
-      let remainingTimers = timersRef.current;
-      if (timersToDrop.length > 0) {
-        await Promise.all(
-          timersToDrop.map((t) => store.deleteActiveTimer(t.questId)),
-        );
-        remainingTimers = remainingTimers.filter(
-          (t) => t.habitId !== retireHabitId,
-        );
-      }
-
       await syncDayLockForState(
         currentProfile,
         result.habits,
         questsRef.current,
-        remainingTimers,
+        timersRef.current.filter((t) => t.habitId !== retireHabitId),
         targetNow,
+        {
+          habits: [result.retiredHabit, result.createdHabit],
+          deleteTimerIds: timersToDrop.map((t) => t.questId),
+        },
       );
       pushSessionNotice(
         `Retired "${result.retiredHabit.name}" and locked "${result.createdHabit.name}" for today.`,
@@ -740,10 +726,10 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
     async (quest: LockedQuest, timer: ActiveTimer): Promise<boolean> => {
       const stoppedAt = new Date();
       const proof = completeQuestTimer(timer, stoppedAt);
-      await store.deleteActiveTimer(timer.questId);
-      setActiveTimers((prev) => prev.filter((t) => t.questId !== timer.questId));
 
       if (!proof) {
+        await store.commit({ deleteTimerIds: [timer.questId] });
+        setActiveTimers((prev) => prev.filter((t) => t.questId !== timer.questId));
         pushSessionNotice(
           `Timer discarded for "${quest.habitName}" (under 1 full minute elapsed).`,
           "ember",
@@ -751,10 +737,10 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
         return false;
       }
 
-      await reportQuestProgress(quest.id, proof, { mode: "increment" });
+      await recordReport(quest.id, proof, { mode: "increment" }, timer.questId);
       return true;
     },
-    [store, reportQuestProgress, pushSessionNotice],
+    [store, recordReport, pushSessionNotice],
   );
 
   const exportBackupJson = useCallback(async (): Promise<ExportResult> => {
@@ -834,6 +820,6 @@ export function useLifeLevel(store: LifeLevelStore = storage): LifeLevelState & 
     exportBackupJson,
     importBackupJson,
     dismissSessionNotice,
-    refreshNow: checkDayRollover,
+    reload: loadFromStorageAndSync,
   };
 }

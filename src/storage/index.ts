@@ -65,11 +65,22 @@ export interface LifeLevelStore {
   saveActiveTimer(timer: ActiveTimer): Promise<void>;
   deleteActiveTimer(questId: string): Promise<void>;
 
+  /** Writes every change in one read-write transaction: all of it lands, or none of it. */
+  commit(changes: StoreChanges): Promise<void>;
+
   exportBackup(now?: Date): Promise<BackupPayload>;
   importBackup(payload: unknown): Promise<BackupPayload>;
 
   clearAll(): Promise<void>;
   close(): void;
+}
+
+export interface StoreChanges {
+  profile?: Profile;
+  habits?: readonly Habit[];
+  quests?: readonly LockedQuest[];
+  timers?: readonly ActiveTimer[];
+  deleteTimerIds?: readonly string[];
 }
 
 function compareStrings(a: string, b: string): number {
@@ -313,6 +324,30 @@ export function createStorage(
       const db = await getDb();
       await runWriteTransaction(db, STORE_NAMES.activeTimers, (tx) => {
         tx.objectStore(STORE_NAMES.activeTimers).delete(questId);
+      });
+    },
+
+    async commit(changes: StoreChanges): Promise<void> {
+      const db = await getDb();
+      await runWriteTransaction(db, ALL_STORE_NAMES, (tx) => {
+        if (changes.profile) {
+          tx.objectStore(STORE_NAMES.profile).put(changes.profile);
+        }
+        const habitsStore = tx.objectStore(STORE_NAMES.habits);
+        for (const habit of changes.habits ?? []) {
+          habitsStore.put(habit);
+        }
+        const questsStore = tx.objectStore(STORE_NAMES.quests);
+        for (const quest of changes.quests ?? []) {
+          questsStore.put(quest);
+        }
+        const timersStore = tx.objectStore(STORE_NAMES.activeTimers);
+        for (const timer of changes.timers ?? []) {
+          timersStore.put(timer);
+        }
+        for (const questId of changes.deleteTimerIds ?? []) {
+          timersStore.delete(questId);
+        }
       });
     },
 

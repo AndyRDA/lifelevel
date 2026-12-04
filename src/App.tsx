@@ -54,7 +54,7 @@ export function App() {
           <button
             type="button"
             className="ll-btn ll-btn--primary"
-            onClick={() => void ll.refreshNow()}
+            onClick={() => void ll.reload()}
           >
             Retry
           </button>
