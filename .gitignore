@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Netlify local state
+.netlify/
+
+# Test & coverage
+coverage/
+.playwright-mcp/
+
+# Environment & local overrides
+*.local
+.env
+.env.*
+!.env.example
+
+# Editor & OS
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
