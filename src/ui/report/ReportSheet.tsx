@@ -109,7 +109,7 @@ export function ReportSheet({
         <header className="ll-sheet-header">
           <div>
             <p className="ll-kicker">
-              REPORT CEREMONY
+              {quest.status === "cleared" ? "EXTRA LOG" : "REPORT CEREMONY"}
               {quest.kind !== "standard" && ` · ${QUEST_KIND_LABELS[quest.kind].toUpperCase()}`}
             </p>
             <h2 id="report-sheet-title" className="ll-sheet-title">
@@ -117,6 +117,7 @@ export function ReportSheet({
             </h2>
             <p className="ll-sheet-meta ll-mono">
               Target: {formatTarget(quest.target, quest.measure, quest.unit)} &middot; {formatWeightWithExp(quest.weight)}
+              {quest.status === "cleared" ? " · sealed · no more EXP" : ""}
             </p>
           </div>
           <button
@@ -154,10 +155,26 @@ export function ReportSheet({
         )}
 
         {quest.measure === "count" && (
-          <AmountForm quest={quest} habit={habit} kind="count" action={action} onSubmit={reportAmount} onCancel={close} />
+          <>
+            {quest.status === "cleared" && (
+              <p className="ll-inline-note">
+                Quest is already sealed. Enter a higher total for today — amount updates, EXP does not.
+              </p>
+            )}
+            <AmountForm quest={quest} habit={habit} kind="count" action={action} onSubmit={reportAmount} onCancel={close} />
+          </>
         )}
 
-        {quest.measure === "duration" && (
+        {quest.measure === "duration" && quest.status === "cleared" && (
+          <>
+            <p className="ll-inline-note">
+              Quest is already sealed. Enter a higher total for today — amount updates, EXP does not.
+            </p>
+            <AmountForm quest={quest} habit={habit} kind="minutes" action={action} onSubmit={reportAmount} onCancel={close} />
+          </>
+        )}
+
+        {quest.measure === "duration" && quest.status !== "cleared" && (
           <div className="ll-duration-wrap">
             <SegmentedRadio
               name="duration-mode"

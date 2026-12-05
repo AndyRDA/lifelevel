@@ -66,9 +66,34 @@ describe("reportQuest", () => {
     expect(r3.profile.lifetimeExp).toBe(20);
     expect(r3.habit.streak.current).toBe(1);
 
+    const overtime = reportQuest(
+      r3.quest,
+      { amount: 10, source: "honor" },
+      r3.profile,
+      r3.habit,
+      at(3, 13),
+      "increment",
+    );
+    expect(overtime.quest.status).toBe("cleared");
+    expect(overtime.quest.reportedAmount).toBe(35);
+    expect(overtime.quest.expAwarded).toBe(20);
+    expect(overtime.expDelta).toBe(0);
+    expect(overtime.profile.lifetimeExp).toBe(20);
+    expect(overtime.habit.streak.current).toBe(1);
+  });
+
+  it("rejects extra logs on a sealed check-in", () => {
+    const { quest, habit } = lockOne({
+      name: "Cold shower",
+      measure: "checkin",
+      target: 1,
+      weight: "standard",
+      physical: false,
+    });
+    const cleared = reportQuest(quest, { amount: 1, source: "honor" }, createProfile("Hunter", day1), habit, at(3, 10));
     expect(() =>
-      reportQuest(r3.quest, { amount: 25, source: "honor" }, r3.profile, r3.habit, at(3, 13)),
-    ).toThrow(/already cleared/i);
+      reportQuest(cleared.quest, { amount: 1, source: "honor" }, cleared.profile, cleared.habit, at(3, 11)),
+    ).toThrow(/already sealed/i);
   });
 
   it("reports rank promotions", () => {

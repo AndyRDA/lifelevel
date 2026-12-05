@@ -4,7 +4,6 @@ export type DayKey = string;
 /** ISO week "YYYY-Www" (Monday start), used for the once-a-week Recall. */
 export type WeekKey = string;
 
-export const MAX_ACTIVE_HABITS = 3;
 export const DAY_ROLLOVER_HOUR = 4;
 export const BASE_CLEAR_EXP = 10;
 export const RECOVERY_TARGET_RATIO = 0.6;

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  canAddHabit,
   createHabit,
   createProfile,
   getActiveHabits,
@@ -27,41 +26,32 @@ describe("createProfile", () => {
   });
 });
 
-describe("habit loadout (max 3 active)", () => {
-  it("registers up to 3 active habits and rejects a 4th", () => {
-    const h1 = createHabit(
-      { name: "Squats", measure: "count", target: 20, unit: " reps ", weight: "standard", physical: true },
-      [],
-      now,
-      "h1",
-    );
-    const h2 = createHabit(
-      { name: "Deep work", measure: "duration", target: 25, weight: "hard", physical: false },
-      [h1],
-      now,
-      "h2",
-    );
-    const h3 = createHabit(
-      { name: "Cold shower", measure: "checkin", target: 99, weight: "standard", physical: true },
-      [h1, h2],
-      now,
-      "h3",
-    );
+describe("habit loadout", () => {
+  it("registers any number of active habits", () => {
+    const habits: ReturnType<typeof createHabit>[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      habits.push(
+        createHabit(
+          {
+            name: `Habit ${i + 1}`,
+            measure: i % 2 === 0 ? "count" : "checkin",
+            target: 10,
+            unit: "reps",
+            weight: "standard",
+            physical: true,
+          },
+          habits,
+          now,
+          `h${i + 1}`,
+        ),
+      );
+    }
 
-    expect(h1.unit).toBe("reps");
-    expect(h1.proofSource).toBe("honor");
-    expect(h2.proofSource).toBe("timer");
-    expect(h3.target).toBe(1);
-    expect(canAddHabit([h1, h2])).toBe(true);
-    expect(canAddHabit([h1, h2, h3])).toBe(false);
-    expect(() =>
-      createHabit(
-        { name: "Extra", measure: "checkin", target: 1, weight: "standard", physical: false },
-        [h1, h2, h3],
-        now,
-        "h4",
-      ),
-    ).toThrow(/maximum 3/i);
+    expect(habits).toHaveLength(5);
+    expect(habits[0]?.unit).toBe("reps");
+    expect(habits[0]?.proofSource).toBe("honor");
+    expect(habits[1]?.target).toBe(1);
+    expect(getActiveHabits(habits)).toHaveLength(5);
   });
 
   it("updates habit settings immutably and rejects invalid targets", () => {
@@ -117,7 +107,12 @@ describe("habit loadout (max 3 active)", () => {
     expect(() => updateHabit(retired, { target: 5 })).toThrow(/retired/i);
     expect(retireHabit(retired, new Date(2026, 11, 12, 9, 0, 0))).toBe(retired);
     expect(() =>
-      replaceHabit([retired], "h1", { name: "X", measure: "checkin", target: 1, weight: "standard", physical: false }, later),
+      replaceHabit(
+        [retired],
+        "h1",
+        { name: "X", measure: "checkin", target: 1, weight: "standard", physical: false },
+        later,
+      ),
     ).toThrow(/no active habit/i);
   });
 });

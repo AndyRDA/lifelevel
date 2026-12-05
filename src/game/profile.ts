@@ -1,6 +1,5 @@
 import { createInitialStreak } from "./streak";
 import {
-  MAX_ACTIVE_HABITS,
   type Habit,
   type HabitMeasure,
   type NewHabitInput,
@@ -44,21 +43,12 @@ export function getActiveHabits(habits: readonly Habit[]): Habit[] {
   return habits.filter((habit) => habit.status === "active");
 }
 
-export function canAddHabit(habits: readonly Habit[]): boolean {
-  return getActiveHabits(habits).length < MAX_ACTIVE_HABITS;
-}
-
 export function createHabit(
   input: NewHabitInput,
-  existingHabits: readonly Habit[],
+  _existingHabits: readonly Habit[],
   now: Date,
   id: string = crypto.randomUUID(),
 ): Habit {
-  if (!canAddHabit(existingHabits)) {
-    throw new Error(
-      `Active habit loadout is full (maximum ${MAX_ACTIVE_HABITS}). Retire a habit first.`,
-    );
-  }
   return {
     id,
     name: requireName(input.name, "Habit name"),

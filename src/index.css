@@ -795,7 +795,7 @@ input:focus-visible {
 
 .ll-quest-card--sealed {
   padding: 12px 14px;
-  gap: 0;
+  gap: 10px;
 }
 
 .ll-sealed-row {

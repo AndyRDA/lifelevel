@@ -44,6 +44,7 @@ export function QuestCard({ quest, habit, timer, pulseStreak = false, onOpenRepo
     quest.kind === "recovery" ? " ll-quest-card--recovery" : quest.kind === "step_down" ? " ll-quest-card--stepdown" : "";
 
   if (isCleared) {
+    const canLogMore = quest.measure === "count" || quest.measure === "duration";
     return (
       <li className="ll-quest-card ll-quest-card--sealed" aria-label={`${quest.habitName} sealed`}>
         <div className="ll-sealed-row">
@@ -64,6 +65,17 @@ export function QuestCard({ quest, habit, timer, pulseStreak = false, onOpenRepo
             </span>
           )}
         </div>
+        {canLogMore && (
+          <div className="ll-quest-actions">
+            <button
+              type="button"
+              className="ll-btn ll-btn--ghost ll-btn--full ll-btn--sm"
+              onClick={() => onOpenReport(quest.id)}
+            >
+              Log Extra
+            </button>
+          </div>
+        )}
       </li>
     );
   }

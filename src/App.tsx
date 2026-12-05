@@ -49,7 +49,7 @@ function celebrationFrom(result: QuestResolution): CelebrationPulse {
     id: `${result.quest.id}-${Date.now()}`,
     questId: result.quest.id,
     expDelta: result.expDelta,
-    streakAdvanced: result.quest.status === "cleared",
+    streakAdvanced: result.quest.status === "cleared" && result.expDelta > 0,
   };
 }
 
@@ -93,9 +93,11 @@ export function App() {
     );
   }
 
-  const reportingQuest = view.todayQuests.find(
-    (quest) => quest.id === reportingQuestId && quest.status !== "cleared",
-  );
+  const reportingQuest = view.todayQuests.find((quest) => {
+    if (quest.id !== reportingQuestId || quest.status === "missed") return false;
+    if (quest.status === "cleared") return quest.measure === "count" || quest.measure === "duration";
+    return true;
+  });
   const reportingHabit = reportingQuest && view.habitsById.get(reportingQuest.habitId);
 
   return (

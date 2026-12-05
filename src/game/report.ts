@@ -55,7 +55,10 @@ export function resolveQuest(
   };
 }
 
-/** Only today's open or partial quests can be reported; yesterday's go through Recall. */
+/**
+ * Today's open/partial quests clear normally. Cleared count/duration quests may log extra
+ * amounts the same day (EXP stays capped at a full clear). Yesterday's go through Recall.
+ */
 export function reportQuest(
   quest: LockedQuest,
   proof: Proof,
@@ -74,8 +77,11 @@ export function reportQuest(
   if (quest.dayKey < todayDayKey) {
     throw new Error(`Cannot report a past quest (${quest.dayKey}). Use Recall for yesterday's.`);
   }
-  if (quest.status === "cleared" || quest.status === "missed") {
-    throw new Error(`Quest "${quest.id}" is already ${quest.status}.`);
+  if (quest.status === "missed") {
+    throw new Error(`Quest "${quest.id}" is already missed.`);
+  }
+  if (quest.status === "cleared" && quest.measure === "checkin") {
+    throw new Error(`Check-in "${quest.habitName}" is already sealed for today.`);
   }
 
   const outcome = previewReport(quest, habit, proof.amount, mode);
@@ -87,6 +93,7 @@ export function reportQuest(
     );
   }
 
+  const becomingClear = outcome.isFullClear && quest.status !== "cleared";
   const reported: LockedQuest = {
     ...quest,
     status: outcome.isFullClear ? "cleared" : "partial",
@@ -95,6 +102,12 @@ export function reportQuest(
     proofSource: proof.source,
     completedAt: now.toISOString(),
   };
-  const nextHabit = outcome.isFullClear ? advanceStreak(habit, quest.dayKey) : habit;
-  return resolveQuest(reported, profile, nextHabit, outcome.expDelta, outcome.mendsFracture);
+  const nextHabit = becomingClear ? advanceStreak(habit, quest.dayKey) : habit;
+  return resolveQuest(
+    reported,
+    profile,
+    nextHabit,
+    outcome.expDelta,
+    becomingClear && outcome.mendsFracture,
+  );
 }

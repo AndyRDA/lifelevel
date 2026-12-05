@@ -156,6 +156,12 @@ function resolutionNotice(result: QuestResolution, recalled: boolean): Notice {
   if (recalled) {
     return { tone: "sage", message: `Weekly Recall cleared ${name} (${exp}).` };
   }
+  if (result.expDelta === 0 && result.quest.status === "cleared") {
+    return {
+      tone: "amber",
+      message: `Extra logged on ${name} (${result.quest.reportedAmount} total, no additional EXP).`,
+    };
+  }
   if (result.quest.status === "cleared") {
     return { tone: "sage", message: `Quest cleared: ${name} (${exp}).` };
   }

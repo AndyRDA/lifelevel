@@ -15,7 +15,10 @@ interface AmountFormProps {
 }
 
 export function AmountForm({ quest, habit, kind, action, onSubmit, onCancel }: AmountFormProps) {
-  const [input, setInput] = useState(quest.reportedAmount > 0 ? String(quest.target) : "");
+  const overtime = quest.status === "cleared";
+  const [input, setInput] = useState(
+    overtime ? String(quest.reportedAmount + 1) : quest.reportedAmount > 0 ? String(quest.target) : "",
+  );
   const amount = input.trim() === "" ? Number.NaN : Math.round(Number(input));
   const outcome = previewReport(quest, habit, amount, "total");
   const continuing = quest.reportedAmount > 0;
@@ -35,9 +38,11 @@ export function AmountForm({ quest, habit, kind, action, onSubmit, onCancel }: A
       ? kind === "minutes"
         ? "Confirm Honor Entry"
         : "Confirm Report"
-      : outcome.isFullClear
-        ? `${kind === "minutes" ? "Confirm Honor Clear" : "Confirm Clear"} (+${outcome.expDelta} EXP)`
-        : `Log Partial (+${outcome.expDelta} EXP)`;
+      : overtime || outcome.expDelta === 0
+        ? "Log Extra (no additional EXP)"
+        : outcome.isFullClear
+          ? `${kind === "minutes" ? "Confirm Honor Clear" : "Confirm Clear"} (+${outcome.expDelta} EXP)`
+          : `Log Partial (+${outcome.expDelta} EXP)`;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -51,10 +56,12 @@ export function AmountForm({ quest, habit, kind, action, onSubmit, onCancel }: A
           <label className="ll-label" htmlFor="report-amount-input">
             {label}
           </label>
-          <button type="button" className="ll-link-btn ll-mono" onClick={() => setInput(String(quest.target))}>
-            Set target ({quest.target}
-            {kind === "minutes" ? " min" : ""})
-          </button>
+          {!overtime && (
+            <button type="button" className="ll-link-btn ll-mono" onClick={() => setInput(String(quest.target))}>
+              Set target ({quest.target}
+              {kind === "minutes" ? " min" : ""})
+            </button>
+          )}
         </div>
         <input
           id="report-amount-input"

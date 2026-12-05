@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MAX_ACTIVE_HABITS, type NewHabitInput } from "../game";
+import { type NewHabitInput } from "../game";
 import { ErrorAlert, JsonFilePicker } from "./controls";
 import { HabitForm } from "./HabitForm";
 import { MEASURE_LABELS, formatTarget, formatWeightWithExp } from "./format";
@@ -17,7 +17,6 @@ export function AwakeningView({ onAwaken, onImportBackup }: AwakeningViewProps) 
   const awaken = useAsyncAction();
   const restore = useAsyncAction();
   const busy = awaken.busy || restore.busy;
-  const canAddMore = drafts.length < MAX_ACTIVE_HABITS;
 
   const removeDraft = (index: number) => {
     const next = drafts.filter((_, i) => i !== index);
@@ -32,8 +31,8 @@ export function AwakeningView({ onAwaken, onImportBackup }: AwakeningViewProps) 
           <p className="ll-kicker">SYSTEM // AWAKENING</p>
           <h1 className="ll-display-title">LifeLevel</h1>
           <p className="ll-lead">
-            Name your craft. Each dawn at <span className="ll-mono">04:00</span>, the System locks up to{" "}
-            <span className="ll-mono">{MAX_ACTIVE_HABITS}</span> daily quests. Clearing them raises your rank.
+            Name your craft. Each dawn at <span className="ll-mono">04:00</span>, the System locks today&apos;s
+            quests from your habits. Clearing them raises your rank.
           </p>
         </header>
 
@@ -73,14 +72,13 @@ export function AwakeningView({ onAwaken, onImportBackup }: AwakeningViewProps) 
                 Initial Loadout
               </h2>
               <span className="ll-slot-counter ll-mono">
-                {drafts.length} / {MAX_ACTIVE_HABITS} SLOTS
+                {drafts.length} {drafts.length === 1 ? "HABIT" : "HABITS"}
               </span>
             </div>
           </div>
 
           <p className="ll-subcopy">
-            Start with one to three habits. Three is the maximum loadout — you can add, retire, or replace habits
-            later.
+            Start with at least one habit. You can register more anytime from Loadout after awakening.
           </p>
 
           {drafts.length > 0 && (
@@ -110,13 +108,11 @@ export function AwakeningView({ onAwaken, onImportBackup }: AwakeningViewProps) 
             </ul>
           )}
 
-          {adding && canAddMore ? (
+          {adding ? (
             <div className="ll-subpanel">
               <HabitForm
                 mode="create"
-                submitLabel={
-                  drafts.length === 0 ? "Add First Habit" : `Add Habit (${drafts.length + 1} of ${MAX_ACTIVE_HABITS})`
-                }
+                submitLabel={drafts.length === 0 ? "Add First Habit" : `Add Habit (${drafts.length + 1})`}
                 cancelLabel="Done adding"
                 onCancel={drafts.length > 0 ? () => setAdding(false) : undefined}
                 onSubmit={(input) => {
@@ -127,12 +123,10 @@ export function AwakeningView({ onAwaken, onImportBackup }: AwakeningViewProps) 
                 busy={busy}
               />
             </div>
-          ) : canAddMore ? (
-            <button type="button" className="ll-btn ll-btn--secondary ll-btn--full" onClick={() => setAdding(true)}>
-              + Add Another Habit ({drafts.length}/{MAX_ACTIVE_HABITS})
-            </button>
           ) : (
-            <p className="ll-inline-note">All {MAX_ACTIVE_HABITS} loadout slots are filled.</p>
+            <button type="button" className="ll-btn ll-btn--secondary ll-btn--full" onClick={() => setAdding(true)}>
+              + Add Another Habit
+            </button>
           )}
         </section>
 

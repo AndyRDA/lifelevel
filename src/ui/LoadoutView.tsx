@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  MAX_ACTIVE_HABITS,
   getStreakHealth,
   type Habit,
   type LockedQuest,
@@ -35,7 +34,6 @@ export function LoadoutView({
 }: LoadoutViewProps) {
   const [panel, setPanel] = useState<Panel>(null);
   const action = useAsyncAction();
-  const canAddMore = activeHabits.length < MAX_ACTIVE_HABITS;
 
   const openPanel = (next: Panel) => {
     action.setError(null);
@@ -53,17 +51,17 @@ export function LoadoutView({
     <div className="ll-view-stack">
       <header className="ll-section-header">
         <div>
-          <p className="ll-kicker">LOADOUT &middot; MAX {MAX_ACTIVE_HABITS}</p>
+          <p className="ll-kicker">LOADOUT</p>
           <h1 className="ll-section-title">Active Habits</h1>
         </div>
         <span className="ll-slot-counter ll-mono">
-          {activeHabits.length} / {MAX_ACTIVE_HABITS} SLOTS
+          {activeHabits.length} {activeHabits.length === 1 ? "HABIT" : "HABITS"}
         </span>
       </header>
 
       <p className="ll-subcopy">
-        Three habits keep the System focused. Changing a target applies from tomorrow at{" "}
-        <span className="ll-mono">04:00</span> — today&apos;s locked quest stays fixed.
+        Register habits whenever you like — each one locks a quest for today. Changing a target applies from
+        tomorrow at <span className="ll-mono">04:00</span> — today&apos;s locked quest stays fixed.
       </p>
 
       <ErrorAlert message={action.error} />
@@ -72,7 +70,7 @@ export function LoadoutView({
         <section className="ll-card ll-empty-card">
           <p className="ll-card-title">Loadout is empty</p>
           <p className="ll-subcopy">
-            Register up to {MAX_ACTIVE_HABITS} habits to generate today&apos;s locked quests.
+            Register a habit to generate today&apos;s locked quest.
           </p>
         </section>
       ) : (
@@ -196,14 +194,9 @@ export function LoadoutView({
         </ul>
       )}
 
-      {!canAddMore ? (
-        <div className="ll-inline-note">
-          All {MAX_ACTIVE_HABITS} active slots are filled. Use <strong>Replace</strong> or <strong>Retire</strong> on
-          an active habit to swap your loadout.
-        </div>
-      ) : panel?.kind === "add" ? (
+      {panel?.kind === "add" ? (
         <section className="ll-card" aria-label="Register New Habit">
-          <p className="ll-kicker">NEW LOADOUT SLOT</p>
+          <p className="ll-kicker">NEW HABIT</p>
           <h2 className="ll-card-title">Register Habit</h2>
           <HabitForm
             mode="create"
@@ -219,7 +212,7 @@ export function LoadoutView({
           className="ll-btn ll-btn--primary ll-btn--full"
           onClick={() => openPanel({ kind: "add" })}
         >
-          + Register Habit ({activeHabits.length}/{MAX_ACTIVE_HABITS})
+          + Register Habit
         </button>
       )}
 
