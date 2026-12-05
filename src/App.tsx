@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
+import type { QuestResolution } from "./game";
 import { AwakeningView } from "./ui/AwakeningView";
-import { HistoryBackupView } from "./ui/HistoryBackupView";
 import { LoadoutView } from "./ui/LoadoutView";
 import { ReportSheet } from "./ui/report/ReportSheet";
-import { StatusWindow } from "./ui/StatusWindow";
+import { StatusWindow, type CelebrationPulse } from "./ui/StatusWindow";
 import { useLifeLevel } from "./ui/useLifeLevel";
 
-type Tab = "status" | "loadout" | "history";
+type Tab = "status" | "loadout";
 
 const TABS: readonly { id: Tab; label: string; icon: ReactNode }[] = [
   {
@@ -31,16 +31,6 @@ const TABS: readonly { id: Tab; label: string; icon: ReactNode }[] = [
       </>
     ),
   },
-  {
-    id: "history",
-    label: "History",
-    icon: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <polyline points="12 7 12 12 15.5 14" />
-      </>
-    ),
-  },
 ];
 
 function BootCard({ kicker, alert, children }: { kicker: string; alert?: boolean; children: ReactNode }) {
@@ -54,10 +44,20 @@ function BootCard({ kicker, alert, children }: { kicker: string; alert?: boolean
   );
 }
 
+function celebrationFrom(result: QuestResolution): CelebrationPulse {
+  return {
+    id: `${result.quest.id}-${Date.now()}`,
+    questId: result.quest.id,
+    expDelta: result.expDelta,
+    streakAdvanced: result.quest.status === "cleared",
+  };
+}
+
 export function App() {
   const { state, view, session } = useLifeLevel();
   const [activeTab, setActiveTab] = useState<Tab>("status");
   const [reportingQuestId, setReportingQuestId] = useState<string | null>(null);
+  const [celebration, setCelebration] = useState<CelebrationPulse | null>(null);
 
   if (state.status === "loading") {
     return (
@@ -113,10 +113,14 @@ export function App() {
             dayKey={state.dayKey}
             view={view}
             notices={state.notices}
+            celebration={celebration}
+            onCelebrationDone={() => setCelebration(null)}
             onOpenReport={setReportingQuestId}
             onRecall={session.recall}
             onDismissNotice={session.dismissNotice}
             onOpenLoadout={() => setActiveTab("loadout")}
+            onExportBackup={session.exportBackup}
+            onImportBackup={session.importBackup}
           />
         )}
 
@@ -129,15 +133,6 @@ export function App() {
             onEditHabit={session.editHabit}
             onRetireHabit={session.retireHabit}
             onReplaceHabit={session.replaceHabit}
-          />
-        )}
-
-        {activeTab === "history" && (
-          <HistoryBackupView
-            quests={state.quests}
-            todayDayKey={state.dayKey}
-            onExportBackup={session.exportBackup}
-            onImportBackup={session.importBackup}
           />
         )}
       </main>
@@ -177,10 +172,16 @@ export function App() {
           habit={reportingHabit}
           timer={view.timersByQuestId.get(reportingQuest.id) ?? null}
           onClose={() => setReportingQuestId(null)}
-          onReport={session.report}
+          onReport={async (questId, proof, mode) => {
+            setCelebration(celebrationFrom(await session.report(questId, proof, mode)));
+          }}
           onStartTimer={session.startTimer}
           onCancelTimer={session.cancelTimer}
-          onStopTimer={session.stopTimer}
+          onStopTimer={async (questId) => {
+            const result = await session.stopTimer(questId);
+            if (result) setCelebration(celebrationFrom(result));
+            return result !== false;
+          }}
         />
       )}
     </div>

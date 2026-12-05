@@ -38,9 +38,10 @@ export interface SessionState extends SavedState {
 
 type Notice = Omit<SessionNotice, "id">;
 
-interface Mutation {
+interface Mutation<T = void> {
   changes: StoreChanges;
   notice?: Notice;
+  result?: T;
 }
 
 const MAX_NOTICES = 4;
@@ -220,15 +221,16 @@ export function createSession(store: LifeLevelStore, clock: () => Date = () => n
     publish({ ...sortState(data), status: "ready", error: null, dayKey }, notice);
   }
 
-  function mutate(action: (data: SavedState, now: Date) => Mutation): Promise<void> {
+  function mutate<T = void>(action: (data: SavedState, now: Date) => Mutation<T>): Promise<T> {
     return enqueue(async () => {
       const now = clock();
       const rollover = lockChanges(state, now);
       const rolled = applyChanges(state, rollover);
-      const { changes, notice } = action(rolled, now);
+      const { changes, notice, result } = action(rolled, now);
       const acted = applyChanges(rolled, changes);
       const relock = lockChanges(acted, now);
       await settle(applyChanges(acted, relock), mergeChanges(rollover, changes, relock), now, notice);
+      return result as T;
     });
   }
 
@@ -243,7 +245,7 @@ export function createSession(store: LifeLevelStore, clock: () => Date = () => n
   }
 
   function report(questId: string, proof: Proof, mode: ReportMode, stoppingTimer: boolean) {
-    return mutate((data, now) => {
+    return mutate<QuestResolution>((data, now) => {
       const quest = findQuest(data, questId);
       const result = reportQuest(quest, proof, requireProfile(data), findHabit(data, quest.habitId), now, mode);
       const dropTimer =
@@ -257,6 +259,7 @@ export function createSession(store: LifeLevelStore, clock: () => Date = () => n
           deleteTimerIds: dropTimer ? [questId] : [],
         },
         notice: resolutionNotice(result, false),
+        result,
       };
     });
   }
@@ -368,15 +371,14 @@ export function createSession(store: LifeLevelStore, clock: () => Date = () => n
      * Logs the elapsed whole minutes and removes the timer in the same commit, so a report that
      * fails leaves the timer running. Resolves false when under a minute was discarded instead.
      */
-    async stopTimer(questId: string): Promise<boolean> {
+    async stopTimer(questId: string): Promise<QuestResolution | false> {
       const timer = state.timers.find((t) => t.questId === questId);
       if (!timer) {
         throw new Error("No timer is running for this quest.");
       }
       const proof = completeQuestTimer(timer, clock());
       if (proof) {
-        await report(questId, proof, "increment", true);
-        return true;
+        return report(questId, proof, "increment", true);
       }
       await mutate((data) => ({
         changes: { deleteTimerIds: [questId] },

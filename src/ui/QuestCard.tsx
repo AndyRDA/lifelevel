@@ -1,7 +1,6 @@
-import { getFullClearExp, getStreakHealth, type ActiveTimer, type Habit, type LockedQuest } from "../game";
+import { getStreakHealth, type ActiveTimer, type Habit, type LockedQuest } from "../game";
 import { getElapsedMs, getRemainingMs } from "../proof/timer";
 import {
-  PROOF_SOURCE_LABELS,
   QUEST_KIND_LABELS,
   QUEST_STATUS_LABELS,
   STREAK_HEALTH_LABELS,
@@ -34,14 +33,40 @@ interface QuestCardProps {
   quest: LockedQuest;
   habit: Habit | undefined;
   timer: ActiveTimer | undefined;
+  pulseStreak?: boolean;
   onOpenReport: (questId: string) => void;
 }
 
-export function QuestCard({ quest, habit, timer, onOpenReport }: QuestCardProps) {
+export function QuestCard({ quest, habit, timer, pulseStreak = false, onOpenReport }: QuestCardProps) {
   const isCleared = quest.status === "cleared";
   const health = habit ? getStreakHealth(habit.streak) : null;
   const kindClass =
     quest.kind === "recovery" ? " ll-quest-card--recovery" : quest.kind === "step_down" ? " ll-quest-card--stepdown" : "";
+
+  if (isCleared) {
+    return (
+      <li className="ll-quest-card ll-quest-card--sealed" aria-label={`${quest.habitName} sealed`}>
+        <div className="ll-sealed-row">
+          <span className="ll-seal-mark" aria-hidden="true">
+            ✓
+          </span>
+          <div className="ll-sealed-main">
+            <h3 className="ll-quest-name">{quest.habitName}</h3>
+            <span className="ll-sealed-meta ll-mono">
+              {formatQuestProgress(quest)} · +{quest.expAwarded} EXP
+            </span>
+          </div>
+          {habit && health && (
+            <span
+              className={`ll-streak-badge ll-streak-badge--${health}${pulseStreak ? " is-pulsing" : ""}`}
+            >
+              Streak {habit.streak.current}d
+            </span>
+          )}
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li className={`ll-quest-card ll-quest-card--${quest.status}${kindClass}`}>
@@ -52,12 +77,7 @@ export function QuestCard({ quest, habit, timer, onOpenReport }: QuestCardProps)
               {QUEST_KIND_LABELS[quest.kind]}
             </span>
           )}
-          {quest.physical && (
-            <span className="ll-tag ll-tag--stone" title="Physical habit — future camera/health proof slot">
-              Physical &middot; Proof Slot
-            </span>
-          )}
-          {timer && !isCleared && <TimerTag timer={timer} quest={quest} />}
+          {timer && <TimerTag timer={timer} quest={quest} />}
         </div>
         <span className={`ll-status-pill ll-mono ll-status-pill--${quest.status}`}>
           {QUEST_STATUS_LABELS[quest.status]}
@@ -75,33 +95,30 @@ export function QuestCard({ quest, habit, timer, onOpenReport }: QuestCardProps)
       <div className="ll-quest-meta-row ll-mono">
         <span>{formatWeightWithExp(quest.weight)}</span>
         {habit && health && (
-          <span className={`ll-streak-badge ll-streak-badge--${health}`}>
+          <span
+            className={`ll-streak-badge ll-streak-badge--${health}${pulseStreak ? " is-pulsing" : ""}`}
+          >
             Streak {habit.streak.current}d{health !== "intact" ? ` · ${STREAK_HEALTH_LABELS[health]}` : ""}
           </span>
         )}
       </div>
 
-      {quest.status !== "open" && (
+      {quest.status === "partial" && (
         <div className="ll-quest-progress-strip ll-mono">
           <span>{formatQuestProgress(quest)}</span>
-          <span>
-            +{quest.expAwarded} / {getFullClearExp(quest.weight)} EXP
-            {quest.proofSource ? ` · ${PROOF_SOURCE_LABELS[quest.proofSource]}` : ""}
-          </span>
+          <span>+{quest.expAwarded} EXP so far</span>
         </div>
       )}
 
-      {!isCleared && (
-        <div className="ll-quest-actions">
-          <button
-            type="button"
-            className={`ll-btn ll-btn--full ${quest.status === "partial" && !timer ? "ll-btn--secondary" : "ll-btn--primary"}`}
-            onClick={() => onOpenReport(quest.id)}
-          >
-            {reportLabel(quest, Boolean(timer))}
-          </button>
-        </div>
-      )}
+      <div className="ll-quest-actions">
+        <button
+          type="button"
+          className={`ll-btn ll-btn--full ${quest.status === "partial" && !timer ? "ll-btn--secondary" : "ll-btn--primary"}`}
+          onClick={() => onOpenReport(quest.id)}
+        >
+          {reportLabel(quest, Boolean(timer))}
+        </button>
+      </div>
     </li>
   );
 }

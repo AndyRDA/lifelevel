@@ -90,7 +90,8 @@ describe("session", () => {
     await session.startTimer(questId);
 
     setNow(new Date(2026, 11, 3, 9, 10, 30));
-    await expect(session.stopTimer(questId)).resolves.toBe(true);
+    const result = await session.stopTimer(questId);
+    expect(result).toMatchObject({ expDelta: expect.any(Number), quest: { id: questId } });
 
     const saved = await store.load();
     expect(saved.timers).toEqual([]);

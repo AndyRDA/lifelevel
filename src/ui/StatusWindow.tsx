@@ -1,21 +1,41 @@
-import { addDays, getFullClearExp, getWeekKey, type Profile } from "../game";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { addDays, getFullClearExp, getWeekKey, type DayKey, type LockedQuest, type Profile } from "../game";
 import { DawnCountdown } from "./DawnCountdown";
 import { ErrorAlert } from "./controls";
 import { QUEST_STATUS_LABELS, formatDayHeading, formatQuestNotice, formatTarget } from "./format";
 import { useAsyncAction } from "./hooks";
+import { HunterVaultMenu } from "./HunterVaultMenu";
 import { QuestCard } from "./QuestCard";
 import type { SessionNotice } from "./session";
 import type { LifeLevelView } from "./useLifeLevel";
 
+export interface CelebrationPulse {
+  id: string;
+  questId: string;
+  expDelta: number;
+  streakAdvanced: boolean;
+}
+
 interface StatusWindowProps {
   profile: Profile;
-  dayKey: string;
+  dayKey: DayKey;
   view: LifeLevelView;
   notices: SessionNotice[];
+  celebration: CelebrationPulse | null;
+  onCelebrationDone: () => void;
   onOpenReport: (questId: string) => void;
   onRecall: (questId: string) => Promise<void>;
   onDismissNotice: (id: number) => void;
   onOpenLoadout: () => void;
+  onExportBackup: () => Promise<{ filename: string; json: string }>;
+  onImportBackup: (json: string) => Promise<void>;
+}
+
+function sortTodayQuests(quests: LockedQuest[]): LockedQuest[] {
+  return [...quests].sort((a, b) => {
+    const rank = (status: LockedQuest["status"]) => (status === "cleared" ? 1 : 0);
+    return rank(a.status) - rank(b.status);
+  });
 }
 
 export function StatusWindow({
@@ -23,15 +43,20 @@ export function StatusWindow({
   dayKey,
   view,
   notices,
+  celebration,
+  onCelebrationDone,
   onOpenReport,
   onRecall,
   onDismissNotice,
   onOpenLoadout,
+  onExportBackup,
+  onImportBackup,
 }: StatusWindowProps) {
   const { rankProgress, stats, todayQuests, habitsById, timersByQuestId, daySatisfied, recallableQuests } = view;
   const recall = useAsyncAction();
   const clearedCount = todayQuests.filter((quest) => quest.status === "cleared").length;
   const progressPercent = Math.round(rankProgress.progress * 100);
+  const orderedQuests = useMemo(() => sortTodayQuests(todayQuests), [todayQuests]);
   const systemNotices = [
     ...new Set(
       todayQuests
@@ -40,19 +65,47 @@ export function StatusWindow({
     ),
   ];
 
+  const [flourish, setFlourish] = useState(false);
+  const wasSatisfied = useRef(daySatisfied);
+  const flourishDay = useRef<DayKey | null>(daySatisfied ? dayKey : null);
+
+  useEffect(() => {
+    if (dayKey !== flourishDay.current && !daySatisfied) {
+      flourishDay.current = null;
+    }
+    if (daySatisfied && !wasSatisfied.current && flourishDay.current !== dayKey) {
+      flourishDay.current = dayKey;
+      setFlourish(true);
+      const timer = window.setTimeout(() => setFlourish(false), 1600);
+      wasSatisfied.current = true;
+      return () => window.clearTimeout(timer);
+    }
+    wasSatisfied.current = daySatisfied;
+  }, [daySatisfied, dayKey]);
+
+  useEffect(() => {
+    if (!celebration) return;
+    const timer = window.setTimeout(onCelebrationDone, 1400);
+    return () => window.clearTimeout(timer);
+  }, [celebration, onCelebrationDone]);
+
   return (
     <div className="ll-view-stack">
       <section className="ll-card ll-status-hero" aria-label="Hunter Status">
         <div className="ll-hero-top">
           <div className="ll-identity-block">
             <p className="ll-kicker">STATUS WINDOW</p>
-            <h1 className="ll-hunter-name">{profile.name}</h1>
+            <HunterVaultMenu
+              hunterName={profile.name}
+              onExportBackup={onExportBackup}
+              onImportBackup={onImportBackup}
+            />
             <p className="ll-day-meta ll-mono">
               {formatDayHeading(dayKey)} &middot; {dayKey}
             </p>
           </div>
           <div
-            className="ll-rank-crest"
+            className={`ll-rank-crest${flourish ? " is-flourishing" : ""}`}
             aria-label={`Rank ${rankProgress.current.code} ${rankProgress.current.title}`}
           >
             <span className="ll-rank-code ll-mono">{rankProgress.current.code}</span>
@@ -60,7 +113,7 @@ export function StatusWindow({
           </div>
         </div>
 
-        <div className="ll-exp-block">
+        <div className="ll-exp-block ll-exp-block--live">
           <div className="ll-exp-row">
             <span className="ll-exp-total ll-mono">{rankProgress.lifetimeExp.toLocaleString()} EXP</span>
             <span className="ll-exp-next ll-mono">
@@ -87,6 +140,11 @@ export function StatusWindow({
             </span>
             <span>{progressPercent}%</span>
           </div>
+          {celebration && celebration.expDelta > 0 && (
+            <span key={celebration.id} className="ll-exp-float ll-mono" aria-hidden="true">
+              +{celebration.expDelta} EXP
+            </span>
+          )}
         </div>
 
         <div className="ll-stats-grid" aria-label="Mirrored stats">
@@ -171,7 +229,11 @@ export function StatusWindow({
       )}
 
       {daySatisfied && (
-        <section className="ll-card ll-satisfied-card" aria-label="Day Complete" role="status">
+        <section
+          className={`ll-card ll-satisfied-card${flourish ? " is-flourishing" : ""}`}
+          aria-label="Day Complete"
+          role="status"
+        >
           <p className="ll-kicker">ALL QUESTS CLEARED</p>
           <h2 className="ll-satisfied-title">The System is satisfied.</h2>
           <p className="ll-subcopy">
@@ -207,12 +269,15 @@ export function StatusWindow({
           </div>
         ) : (
           <ul className="ll-plain-list ll-quest-list">
-            {todayQuests.map((quest) => (
+            {orderedQuests.map((quest) => (
               <QuestCard
                 key={quest.id}
                 quest={quest}
                 habit={habitsById.get(quest.habitId)}
                 timer={timersByQuestId.get(quest.id)}
+                pulseStreak={Boolean(
+                  celebration && celebration.questId === quest.id && celebration.streakAdvanced,
+                )}
                 onOpenReport={onOpenReport}
               />
             ))}
