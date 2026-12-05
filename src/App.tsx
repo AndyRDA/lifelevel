@@ -109,34 +109,36 @@ export function App() {
           </div>
         )}
 
-        {activeTab === "status" && (
-          <StatusWindow
-            profile={state.profile}
-            dayKey={state.dayKey}
-            view={view}
-            notices={state.notices}
-            celebration={celebration}
-            onCelebrationDone={() => setCelebration(null)}
-            onOpenReport={setReportingQuestId}
-            onRecall={session.recall}
-            onDismissNotice={session.dismissNotice}
-            onOpenLoadout={() => setActiveTab("loadout")}
-            onExportBackup={session.exportBackup}
-            onImportBackup={session.importBackup}
-          />
-        )}
+        <div key={activeTab} className="ll-view">
+          {activeTab === "status" && (
+            <StatusWindow
+              profile={state.profile}
+              dayKey={state.dayKey}
+              view={view}
+              notices={state.notices}
+              celebration={celebration}
+              onCelebrationDone={() => setCelebration(null)}
+              onOpenReport={setReportingQuestId}
+              onRecall={session.recall}
+              onDismissNotice={session.dismissNotice}
+              onOpenLoadout={() => setActiveTab("loadout")}
+              onExportBackup={session.exportBackup}
+              onImportBackup={session.importBackup}
+            />
+          )}
 
-        {activeTab === "loadout" && (
-          <LoadoutView
-            activeHabits={view.activeHabits}
-            retiredHabits={view.retiredHabits}
-            todayQuests={view.todayQuests}
-            onAddHabit={session.addHabit}
-            onEditHabit={session.editHabit}
-            onRetireHabit={session.retireHabit}
-            onReplaceHabit={session.replaceHabit}
-          />
-        )}
+          {activeTab === "loadout" && (
+            <LoadoutView
+              activeHabits={view.activeHabits}
+              retiredHabits={view.retiredHabits}
+              todayQuests={view.todayQuests}
+              onAddHabit={session.addHabit}
+              onEditHabit={session.editHabit}
+              onRetireHabit={session.retireHabit}
+              onReplaceHabit={session.replaceHabit}
+            />
+          )}
+        </div>
       </main>
 
       <nav className="ll-bottom-nav" aria-label="Primary navigation">

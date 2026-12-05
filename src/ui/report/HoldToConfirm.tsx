@@ -36,10 +36,17 @@ export function HoldToConfirm({ label, expLabel, busy, idleHint, onConfirm }: Ho
     setHolding(false);
   };
 
+  const pulseConfirm = () => {
+    if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    navigator.vibrate(12);
+  };
+
   const confirm = async () => {
     confirmedRef.current = true;
     stopAnimation();
     setProgress(1);
+    pulseConfirm();
     if (!(await onConfirm())) {
       confirmedRef.current = false;
       setProgress(0);
@@ -81,7 +88,7 @@ export function HoldToConfirm({ label, expLabel, busy, idleHint, onConfirm }: Ho
       <div className="ll-hold-stage">
         <button
           type="button"
-          className={`ll-hold-btn${holding ? " is-holding" : ""}`}
+          className={`ll-hold-btn${holding ? " is-holding" : ""}${progress >= 1 || busy ? " is-complete" : ""}`}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e: PointerEvent<HTMLButtonElement>) => {
             if (e.pointerType === "mouse" && e.button !== 0) return;
